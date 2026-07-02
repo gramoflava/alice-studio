@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export PYTHONPATH="$ROOT/.alice/src${PYTHONPATH:+:$PYTHONPATH}"
+export OPENCODE_ENABLE_EXA=1
+export OPENCODE_DISABLE_EXTERNAL_SKILLS=1
+export OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1
+
+if [ "$#" -eq 0 ]; then
+  exec python3 -m alice_studio.cli start
+fi
+
+exec python3 -m alice_studio.cli "$@"

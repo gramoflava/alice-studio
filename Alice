@@ -1,0 +1,10 @@
+#!/bin/sh
+# Alice Studio front door. Every shell adapter (Pi, OpenCode, a future web app)
+# spawns this with a subcommand and reads back one line: `./Alice respond <verb>`
+# for the plain-language layer, or a direct op like `./Alice chapter "Book" 3`.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export PYTHONPATH="$ROOT/.alice/src${PYTHONPATH:+:$PYTHONPATH}"
+
+exec python3 -m alice_studio.cli "$@"

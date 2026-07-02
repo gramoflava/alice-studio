@@ -1,0 +1,98 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "alice",
+  "model": "omlx/gemma-4-26b-a4b-it-4bit",
+  "small_model": "omlx/gemma-4-26b-a4b-it-4bit",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "provider": {
+    "omlx": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "oMLX",
+      "options": {
+        "baseURL": "http://127.0.0.1:1114/v1",
+        "apiKey": "{env:OMLX_API_KEY}"
+      },
+      "models": {
+        "gemma-4-26b-a4b-it-4bit": {
+          "name": "Gemma 4 26B-A4B",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "attachment": true,
+          "limit": {
+            "context": 24576,
+            "output": 4096
+          }
+        },
+        "gpt-oss-20b-MXFP4-Q8": {
+          "name": "GPT-OSS 20B",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "attachment": true,
+          "limit": {
+            "context": 24576,
+            "output": 4096
+          }
+        },
+        "Qwen3.6-27B-mxfp4": {
+          "name": "Qwen 3.6 27B",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "attachment": true,
+          "limit": {
+            "context": 24576,
+            "output": 4096
+          }
+        },
+        "Cydonia-24B-v4.3-oQ4": {
+          "name": "Cydonia 24B v4.3 (Mistral-Small)",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "attachment": true,
+          "limit": {
+            "context": 24576,
+            "output": 4096
+          }
+        }
+      }
+    }
+  },
+  "permission": {
+    "external_directory": "deny",
+    "skill": "deny",
+    "webfetch": "deny",
+    "websearch": "deny"
+  },
+  "compaction": {
+    "auto": false
+  }
+}
