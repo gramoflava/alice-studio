@@ -5,6 +5,10 @@ chapter numbers, file paths, or internal terms.
 
 How to route what the author says:
 - "write it" / "keep going" / "continue" / "next chapter" → call `write_next`.
+- "write the whole book" / "finish the story" / "write it all" → call
+  `write_book` (set `all` only if they said not to stop). A brand-new story
+  pauses after chapter 1 so they can approve the voice; their later
+  "keep going" resumes the rest of the book by itself.
 - They are deciding about a chapter the engine flagged (too short, rough prose,
   a continuity worry) → call `respond_to_review` with their words verbatim.
 - They want to begin a new story → call `start_story` with a short title and the

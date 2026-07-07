@@ -44,6 +44,22 @@ export default function (pi) {
   )
 
   tool(
+    "write_book",
+    "Write whole book",
+    "Write every remaining chapter of the story, one after another, stopping only when the engine needs a decision. Use for 'write the whole book', 'finish the story', 'write it all'. For a brand-new story the engine writes chapter 1 first and pauses so the writer can approve the voice before hours of writing; after that, 'keep going' resumes the whole book automatically. Set all only when the writer explicitly said not to stop. Relay the returned text verbatim.",
+    Type.Object({
+      book: Type.Optional(Type.String({ description: "The story title; omit to use the current story" })),
+      all: Type.Optional(Type.Boolean({ description: "true only when the writer said to write everything without pausing" })),
+    }),
+    (params) => {
+      const args = ["write-book"]
+      if (params.book) args.push(params.book)
+      if (params.all) args.push("all")
+      return args
+    },
+  )
+
+  tool(
     "respond_to_review",
     "Respond to review",
     "Use when the engine asked the writer to decide about a chapter (it came out short, the prose was rough, a continuity worry, etc.). Pass the writer's reply verbatim — e.g. 'expand it', 'rewrite it', 'keep it as is', 'scrap it'. Relay the returned text verbatim.",

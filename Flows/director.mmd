@@ -6,6 +6,7 @@ flowchart TD
     Q -- no --> S{brand-new story idea?}
     S -- yes --> ST["respond start «Book» «premise»"] --> V["writer picks voice"] --> VO["respond voice «Book» «voice»"]
     S -- no --> W{wants prose written?}
+    W -- "the whole book / finish it" --> WB["respond write-book «Book» [all]<br/>new book: writes ch. 1, pauses for approval;<br/>«keep going» then resumes the rest by itself"]
     W -- "next / keep going / write it" --> C[respond continue]
     W -- no --> E{changes an ALREADY-written chapter?}
     E -- yes --> RV["respond revise «Book» «instruction» [N]"]

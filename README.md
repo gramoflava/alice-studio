@@ -77,10 +77,17 @@ and archival revisions live under `.alice/`.
 ## Everyday commands
 
 In a chat shell, just say it in plain language — “write the next chapter”,
-“keep going”, “what's next for my story?” The plain-language layer
-(`./Alice respond <verb>`) maps that to the controller and replies with one
-human sentence, no JSON or IDs. Inside OpenCode you can also use `/chapter
-"Book" 3`.
+“keep going”, “write the whole book”, “what's next for my story?” The
+plain-language layer (`./Alice respond <verb>`) maps that to the controller and
+replies with one human sentence, no JSON or IDs. Inside OpenCode you can also
+use `/chapter "Book" 3`.
+
+Asking for the whole book writes every remaining chapter in one run — with one
+deliberate pause: a brand-new book stops after chapter 1 so you can read it and
+approve the voice before hours of writing. Say “keep going” and the rest of the
+book follows without further hand-holding (or say “write it all, don't stop” up
+front to skip the pause). If a chapter needs a decision mid-run, the studio
+asks, and your answer resumes the book.
 
 In a terminal, the direct controller commands are:
 
@@ -148,11 +155,40 @@ skill adapter; restart OpenCode only to refresh its active catalog.
 ## Verification
 
 ```sh
-PYTHONPATH=.alice/src python3 -m unittest discover -s .alice/tests -v
+./Alice test      # the whole suite; green on a fresh clone, no setup needed
+./Alice doctor    # deterministic preflight: config, key, server, models, lease
 ```
 
-The automated suite uses mocked oMLX responses. Run live chapters only after the
-suite passes and the selected voice is approved.
+The automated suite uses mocked oMLX responses and runs against
+`Studio.toml.example`, so it needs no `Studio.toml`, no key, and no running
+server (OpenCode bridge tests skip until that toolchain is bootstrapped).
+`doctor` answers "why won't it write?" in one JSON — the chat shells run the
+same checks before every writing command and answer in plain words. Run live
+chapters only after the suite passes and the selected voice is approved.
+
+## How the studio loops
+
+The studio is built around one idea from agent design: *a loop is an agent
+repeating cycles of work until a stop condition is met* — and the loop, not the
+prompt, is what you engineer. Here that engineering is deliberately boring:
+
+- **One chapter** is a bounded turn: brief → draft → expand → critique/revise
+  (≤ 2 passes) → continuity, at most twelve model calls and thirty minutes,
+  ending in one machine-readable outcome (`published`, `review_required`,
+  `blocked`).
+- **A whole book** is a goal loop over chapters: run until every planned
+  chapter is published or a decision is genuinely the writer's. The request is
+  recorded on disk, so "keep going" — even days later, even after answering a
+  checkpoint — resumes the book, not just one chapter. New books pause once,
+  after chapter 1, so you approve the voice before the studio commits hours
+  ("pilot before scaling").
+- **Verification is layered**: deterministic gates inside the pipeline, a
+  second-model critique (Duchess judging, White Knight repairing), a mocked
+  test suite (`./Alice test`), and a preflight (`./Alice doctor`) that turns
+  every environment failure into one plain sentence.
+- **Scheduling is intentionally absent.** Everything runs on your machine at
+  your request; nothing waits on external triggers, so there are no cron jobs,
+  no cloud runners, and the writer never learns a command.
 
 ## Technical details
 
@@ -174,7 +210,9 @@ for 24–27 B); minimise distinct model families per chapter to keep runs fast.
 
 **Cydonia-24B-v4.3-oQ4** (`FurAbyss/Cydonia-24B-v4.3-oQ4`)  
 Ships a `chat_template.jinja` file that oMLX reads natively — works out of the
-box, no fix needed. This is the version wired as Hatter.
+box, no fix needed. The stories in `Stories/` were drafted with it as Hatter;
+`Studio.toml.example` wires Hatter to Gemma instead, and any role can be routed
+to any installed model with a one-line edit in your `Studio.toml`.
 
 **Mistral-family models and `enable_thinking`**  
 Qwen 3 supports a `chat_template_kwargs: {enable_thinking: false}` payload field

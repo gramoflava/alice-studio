@@ -69,6 +69,19 @@ All writing passes use `./Alice chapter "Book Name" NN` or the OpenCode
 `alice-run-story` for a full sequential book run. Never simulate stages in chat
 and never directly chain Hatter → Hare → Caterpillar.
 
+The plain-language layer adds `./Alice respond write-book "Book Name" [all]`:
+a whole-book request recorded durably as `.alice/work/<Book>/BookRun.json`.
+A brand-new book writes chapter 1 alone and pauses for the author's approval
+(pass `all` only on an explicit don't-stop request); while the marker exists,
+any `respond continue` — including one that follows a resolved checkpoint —
+resumes the remaining chapters instead of writing just one. The marker clears
+when the book completes or the story is reset.
+
+`./Alice doctor` runs the deterministic preflight (config, key, server,
+installed models, lease, pending reviews) and needs no `Studio.toml` to answer;
+the respond layer runs the same cheap checks before every writing verb.
+`./Alice test` runs the mocked suite against `Studio.toml.example`.
+
 For a new named story without a Bible, Alice first calls `alice-start-new-story`
 (`./Alice start-story "Book Name" "premise"`). It writes only a hidden intake
 under `.alice/work/Intakes/` and returns the approved voice choices. Alice asks
@@ -102,7 +115,8 @@ There are at most twelve model completions per chapter (the normal path uses
 minutes. The controller owns all retries,
 model-family switching, atomic writes, and cleanup. It keeps one project-wide
 oMLX lease; concurrent controller runs fail immediately rather than competing
-for unified memory.
+for unified memory, and a stale lease left by a dead run is reclaimed
+automatically by the next run.
 
 The controller restarts and checks oMLX before a family switch. A timeout,
 malformed artifact, or transport failure gets exactly one retry with unchanged

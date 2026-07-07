@@ -66,10 +66,11 @@ flowchart TD
     P -- no --> N{new named story,<br/>no Bible yet?}
     N -- yes --> NS["alice-start-new-story<br/>(title + premise verbatim)"] --> Q[ask only its next_question]
     Q -- author picks a voice --> PS["alice-plan-story<br/>(book + voice + every stated constraint:<br/>chapter count, ending, titles)"]
-    PS -- they asked for the whole book --> RS[alice-run-story]
+    PS -- they asked for the whole book --> RS["alice-run-story<br/>(new book: writes ch. 1, then pauses<br/>for the writer's approval)"]
     PS -- they asked for one chapter --> RCH[alice-run-chapter]
     N -- no --> W{wants prose written?<br/>write / continue / proceed / yes}
-    W -- yes --> RCH
+    W -- "the whole book / finish it" --> RS
+    W -- "one chapter / keep going" --> RCH
     W -- no --> E{changes an ALREADY-written chapter?}
     E -- yes --> RV["alice-revise<br/>(instruction verbatim)"]
     RV --> RP{wants later chapters<br/>brought in line?}
@@ -100,6 +101,9 @@ flowchart TD
   the controller blocks, explain the blocker.
 - The plan outcome may carry the White Queen's open questions — put them to the
   author and fold answers in via `alice-add-direction`.
+- After alice-run-story pauses on a new book's first chapter, the author's
+  "keep going" means write the rest: call `alice-run-story` again (the engine
+  remembers the whole-book request and resumes it).
 
 # Bookkeeping and briefs
 

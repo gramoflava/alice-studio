@@ -6,3 +6,4 @@ Studio.toml
 .alice/generated-manifest.json
 .alice/layout.json
 .alice/**/__pycache__/
+.claude/settings.local.json

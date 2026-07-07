@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +9,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _opencode_toolchain_available() -> bool:
+    """True when node can resolve the OpenCode plugin SDK from the repo root.
+
+    The bridge tests exercise real `.opencode/tools/*.js` modules, which import
+    `@opencode-ai/plugin`. On a machine where OpenCode has never been launched
+    (no toolchain bootstrapped) those imports cannot resolve; skipping keeps the
+    suite green on a clean clone without hiding real bridge regressions where
+    the toolchain exists.
+    """
+    if shutil.which("node") is None:
+        return False
+    probe = subprocess.run(
+        ["node", "--input-type=module", "-e", "await import('@opencode-ai/plugin')"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return probe.returncode == 0
+
+
+@unittest.skipUnless(
+    _opencode_toolchain_available(),
+    "OpenCode toolchain not bootstrapped (node cannot resolve @opencode-ai/plugin); run ./alice-opencode once to enable these tests",
+)
 class OpenCodeToolTests(unittest.TestCase):
     def test_new_story_tool_invokes_durable_intake_bridge(self):
         with tempfile.TemporaryDirectory() as temp:

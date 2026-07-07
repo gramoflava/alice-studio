@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401 — example-registry env, before any alice_studio import
 """Tests for the revamped looping structure: model planner, extend, critique, ripple."""
 
 import json

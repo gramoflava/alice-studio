@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401 — example-registry env, before any alice_studio import
 import json
 import os
 import tempfile
@@ -12,22 +13,29 @@ from alice_studio import layout, pipeline, studio
 
 class RuntimeSeamTests(unittest.TestCase):
     def test_root_studio_compiles_hidden_adapters_and_is_fresh(self):
-        stale_agent = studio.OPENCODE / "agents" / "obsolete-helper.md"
-        stale_agent.parent.mkdir(parents=True, exist_ok=True)
-        stale_agent.write_text("stale", encoding="utf-8")
-        stale_voice = studio.OPENCODE / "skills" / "voice-obsolete"
-        stale_voice.mkdir(parents=True, exist_ok=True)
-        (stale_voice / "SKILL.md").write_text("stale", encoding="utf-8")
-        fingerprint = studio.compile_adapters()
-        self.assertEqual(len(fingerprint), 64)
-        self.assertTrue(studio.adapters_are_fresh())
-        self.assertIn("model: omlx/", (studio.OPENCODE / "agents" / "hare.md").read_text())
-        self.assertTrue((studio.OPENCODE / "skills" / "voice-sci-fi-action" / "SKILL.md").is_file())
-        self.assertFalse(stale_agent.exists())
-        self.assertFalse(stale_voice.exists())
-        config = json.loads((studio.OPENCODE / "opencode.json").read_text())
-        options = config["provider"]["omlx"]["options"]
-        self.assertEqual(options["apiKey"], "{env:OMLX_API_KEY}")
+        # Compile into a sandbox: the suite must never rewrite the repo's real
+        # generated adapters (or the author's manifest) from the example config.
+        with tempfile.TemporaryDirectory() as temp:
+            opencode = Path(temp) / ".opencode"
+            manifest = Path(temp) / "generated-manifest.json"
+            with mock.patch.object(studio, "OPENCODE", opencode), \
+                    mock.patch.object(studio, "MANIFEST", manifest):
+                stale_agent = opencode / "agents" / "obsolete-helper.md"
+                stale_agent.parent.mkdir(parents=True, exist_ok=True)
+                stale_agent.write_text("stale", encoding="utf-8")
+                stale_voice = opencode / "skills" / "voice-obsolete"
+                stale_voice.mkdir(parents=True, exist_ok=True)
+                (stale_voice / "SKILL.md").write_text("stale", encoding="utf-8")
+                fingerprint = studio.compile_adapters()
+                self.assertEqual(len(fingerprint), 64)
+                self.assertTrue(studio.adapters_are_fresh())
+                self.assertIn("model: omlx/", (opencode / "agents" / "hare.md").read_text())
+                self.assertTrue((opencode / "skills" / "voice-sci-fi-action" / "SKILL.md").is_file())
+                self.assertFalse(stale_agent.exists())
+                self.assertFalse(stale_voice.exists())
+                config = json.loads((opencode / "opencode.json").read_text())
+                options = config["provider"]["omlx"]["options"]
+                self.assertEqual(options["apiKey"], "{env:OMLX_API_KEY}")
 
     def test_stale_complete_manifest_is_marked_orphaned(self):
         with tempfile.TemporaryDirectory() as temp:

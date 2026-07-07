@@ -20,12 +20,24 @@ def main(argv: list[str] | None = None) -> int:
     if raw and raw[0] == "respond":
         # Shell-agnostic humanized front door (OpenCode, Pi, or any UI). It does
         # not compile OpenCode adapters and never leaks a stack trace to a writer.
-        from .respond import dispatch
+        # The sentence stays friendly on an internal failure, but the exit code
+        # goes to 1 so a background or looping shell can detect it.
         try:
+            from .respond import dispatch
             print(dispatch(raw[1:]))
+            return 0
         except Exception:
             print("Sorry — something went wrong on my side. Try that again?")
-        return 0
+            return 1
+    if raw and raw[0] == "test":
+        # One front door for verification. Runs before adapter compilation on
+        # purpose: the suite must pass on a machine with no Studio.toml at all.
+        return _run_tests()
+    if raw and raw[0] == "doctor":
+        # Deterministic preflight; also deliberately before adapter compilation
+        # so it can diagnose the very problems compilation would trip over.
+        from .doctor import main as doctor_main
+        return doctor_main(raw[1:])
     direct_operations = {
         "chapter", "story", "inspect", "extract-voice", "deconstruct",
         "review-voice", "approve-voice", "resolve", "migrate-layout", "start-story",
@@ -58,6 +70,21 @@ def main(argv: list[str] | None = None) -> int:
     except studio.StudioError as error:
         return _error(str(error))
     return 0
+
+
+def _run_tests() -> int:
+    import subprocess
+    root = studio.ROOT
+    env = dict(os.environ)
+    src = str(root / ".alice" / "src")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
+    result = subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", str(root / ".alice" / "tests")],
+        cwd=root,
+        env=env,
+    )
+    return result.returncode
 
 
 def _dispatch(argv: list[str]) -> int:

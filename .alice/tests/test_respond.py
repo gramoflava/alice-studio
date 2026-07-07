@@ -1,10 +1,41 @@
+import _bootstrap  # noqa: F401 — example-registry env, before any alice_studio import
+import contextlib
+import io
 import unittest
 from unittest import mock
 
-from alice_studio import respond
+from alice_studio import cli, respond
+
+
+class RespondExitCodeTests(unittest.TestCase):
+    def test_internal_error_keeps_the_sentence_but_exits_nonzero(self):
+        # A background or looping shell must see the failure in the exit code;
+        # the writer still gets one friendly line, never a traceback.
+        buffer = io.StringIO()
+        with mock.patch.object(respond, "dispatch", side_effect=RuntimeError("boom")), \
+                contextlib.redirect_stdout(buffer):
+            status = cli.main(["respond", "status"])
+        self.assertEqual(status, 1)
+        self.assertIn("something went wrong", buffer.getvalue())
+        self.assertNotIn("Traceback", buffer.getvalue())
+
+    def test_healthy_respond_exits_zero(self):
+        buffer = io.StringIO()
+        with mock.patch.object(respond, "dispatch", return_value="All good."), \
+                contextlib.redirect_stdout(buffer):
+            status = cli.main(["respond", "status"])
+        self.assertEqual(status, 0)
+        self.assertIn("All good.", buffer.getvalue())
 
 
 class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        # A healthy studio by default; preflight behavior has its own tests in
+        # test_doctor. Individual tests re-patch to simulate a sick studio.
+        patcher = mock.patch.object(respond.doctor, "preflight", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_status_with_no_story_is_friendly(self):
         with mock.patch.object(respond.intent, "active_book", return_value=None):
             self.assertIn("No story in progress", respond.dispatch(["status"]))

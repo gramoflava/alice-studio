@@ -38,7 +38,7 @@ timeout_seconds = 240
 [roles.hare]
 model = "qwen"
 temperature = 0.55
-max_output = 2200
+max_output = 4096       # ceiling for the computed slot budget; too low truncates the artifact mid-tag
 input_budget = 16000
 timeout_seconds = 360
 
@@ -46,7 +46,7 @@ timeout_seconds = 360
 model = "oss"
 temperature = 0.1
 max_output = 2048
-input_budget = 14000
+input_budget = 16000    # a near-miss here skips continuity verification entirely; leave headroom
 timeout_seconds = 180
 
 [roles.white-rabbit]

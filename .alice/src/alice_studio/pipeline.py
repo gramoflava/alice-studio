@@ -114,13 +114,24 @@ def _role_value(field: str) -> Dict[str, object]:
     return {name: getattr(studio.role(name), field) for name in ROLE_NAMES}
 
 
-# Compatibility exports for diagnostics and test fixtures. Their values now come
-# from Studio.toml instead of a second hard-coded registry.
-TIMEOUTS = _role_value("timeout_seconds")
-MODEL_FAMILY = _role_value("family")
-MODEL_ID = _role_value("model_id")
-MAX_OUTPUT = _role_value("max_output")
-TEMPERATURE = _role_value("temperature")
+# Compatibility exports for diagnostics and test fixtures. Their values come
+# from Studio.toml, resolved lazily (PEP 562) so importing this module — and
+# everything that imports it, like respond/status on a fresh clone — never
+# requires a readable Studio.toml.
+_ROLE_EXPORTS = {
+    "TIMEOUTS": "timeout_seconds",
+    "MODEL_FAMILY": "family",
+    "MODEL_ID": "model_id",
+    "MAX_OUTPUT": "max_output",
+    "TEMPERATURE": "temperature",
+}
+
+
+def __getattr__(name: str) -> Dict[str, object]:
+    field = _ROLE_EXPORTS.get(name)
+    if field is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _role_value(field)
 _active_model_family: Optional[str] = None
 _run_started: Optional[float] = None
 _run_calls = 0
@@ -1056,10 +1067,11 @@ Return exactly this structure:
 </chapter-with-slots>"""
     output = run_agent(
         "hare", prompt, transaction / "Runs" / log_name,
-        max_output=min(
-            2200,
-            int(slot_count * words_per_slot * float(load_studio().runtime["token_ratio"])) + 256,
-        ),
+        # The budget must cover every requested slot; run_agent still caps it
+        # at the hare role's configured max_output. A hard floor-independent
+        # constant here truncated the artifact mid-tag whenever the slots
+        # legitimately needed more, surfacing as "no usable insertions".
+        max_output=int(slot_count * words_per_slot * float(load_studio().runtime["token_ratio"])) + 256,
     )
     clean = ANSI_RE.sub("", output)
     insertions: Dict[int, str] = {}

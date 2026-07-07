@@ -127,9 +127,20 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
         os.environ.setdefault(name, value)
 
 
+def studio_toml_path() -> Path:
+    """The active registry file.
+
+    ALICE_STUDIO_TOML lets the test suite (or any harness) point at an
+    alternate registry — e.g. Studio.toml.example — so config loading and
+    adapter fingerprinting never require the author's private Studio.toml.
+    """
+    override = os.environ.get("ALICE_STUDIO_TOML", "").strip()
+    return Path(override) if override else ROOT / "Studio.toml"
+
+
 def load_studio() -> Studio:
     load_dotenv()
-    path = ROOT / "Studio.toml"
+    path = studio_toml_path()
     try:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
@@ -148,7 +159,7 @@ def load_studio() -> Studio:
 
 
 def _source_files() -> list[Path]:
-    files = [ROOT / "Studio.toml", ROOT / "Craft Rules.md", *(
+    files = [studio_toml_path(), ROOT / "Craft Rules.md", *(
         ROOT / value for value in CAST_FILES.values()
     )]
     files.extend(sorted(ROOT.glob("Voice - *.md")))

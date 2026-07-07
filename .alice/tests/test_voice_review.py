@@ -1,3 +1,4 @@
+import _bootstrap  # noqa: F401 — example-registry env, before any alice_studio import
 import tempfile
 import unittest
 from pathlib import Path
