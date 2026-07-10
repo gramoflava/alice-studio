@@ -1,5 +1,13 @@
 # alice-studio
 
+> **Project parked — July 2026.** This experiment is paused. The deterministic
+> sub-agents could operate, but the local director could not coordinate them
+> reliably: the available director model was not consistently sophisticated
+> enough, while stronger models plus their context and compaction exceeded this
+> small machine's stable memory budget. Running several capable local models in
+> one box proved impractical. The repository remains as an experiment and a
+> reference, not an actively supported writing workflow.
+
 A writing studio that runs entirely on your own machine. You tell Alice what
 story you want, in plain language — "a space traveller wakes from stasis",
 "write the next chapter", "make the storm arrive at night" — and her studio of
