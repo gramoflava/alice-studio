@@ -22,7 +22,7 @@ def _opencode_toolchain_available() -> bool:
         return False
     probe = subprocess.run(
         ["node", "--input-type=module", "-e", "await import('@opencode-ai/plugin')"],
-        cwd=ROOT,
+        cwd=ROOT / ".opencode",
         capture_output=True,
         text=True,
     )
@@ -34,10 +34,35 @@ def _opencode_toolchain_available() -> bool:
     "OpenCode toolchain not bootstrapped (node cannot resolve @opencode-ai/plugin); run ./alice-opencode once to enable these tests",
 )
 class OpenCodeToolTests(unittest.TestCase):
+    def test_controller_bridge_exposes_only_the_writer_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            worktree = Path(temp)
+            script = worktree / "alice-cli"
+            script.write_text(
+                "#!/bin/sh\nprintf 'Alice needs a decision.\\n'\nprintf 'internal progress\\n' >&2\n",
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            module = ROOT / ".opencode/lib/controller.js"
+            code = f"""
+              import {{ runRespond }} from {json.dumps(module.as_uri())};
+              process.stdout.write(await runRespond(
+                {json.dumps(str(worktree))}, ["write-book", "Book"]
+              ));
+            """
+            result = subprocess.run(
+                ["node", "--input-type=module", "-e", code],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "Alice needs a decision.\n")
+
     def test_new_story_tool_invokes_durable_intake_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -67,7 +92,7 @@ class OpenCodeToolTests(unittest.TestCase):
     def test_chapter_tool_invokes_durable_controller_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -94,7 +119,7 @@ class OpenCodeToolTests(unittest.TestCase):
     def test_story_tool_invokes_sequential_controller_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -107,7 +132,7 @@ class OpenCodeToolTests(unittest.TestCase):
                 {{book: 'Test Book'}},
                 {{directory: {json.dumps(str(worktree))}, worktree: '/'}}
               );
-              process.stdout.write(result);
+              process.stdout.write(JSON.stringify(result));
             """
             result = subprocess.run(
                 ["node", "--input-type=module", "-e", code],
@@ -116,12 +141,19 @@ class OpenCodeToolTests(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, "called:controller story Test Book\n")
+            self.assertEqual(
+                json.loads(result.stdout),
+                {
+                    "title": "Author-facing controller result — relay verbatim",
+                    "output": "called:respond write-book Test Book\n",
+                    "metadata": {"authoritative": True},
+                },
+            )
 
     def test_reset_story_tool_invokes_bounded_reset_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -148,7 +180,7 @@ class OpenCodeToolTests(unittest.TestCase):
     def test_plan_story_tool_invokes_ready_bible_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -178,7 +210,7 @@ class OpenCodeToolTests(unittest.TestCase):
     def test_voice_approval_tool_invokes_durable_approval_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",
@@ -205,7 +237,7 @@ class OpenCodeToolTests(unittest.TestCase):
     def test_review_resolver_tool_invokes_checkpoint_bridge(self):
         with tempfile.TemporaryDirectory() as temp:
             worktree = Path(temp)
-            script = worktree / "Alice"
+            script = worktree / "alice-cli"
             script.write_text(
                 "#!/bin/sh\nprintf 'called:%s\\n' \"$*\"\n",
                 encoding="utf-8",

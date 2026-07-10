@@ -5,7 +5,7 @@ agent: alice
 
 The bounded extractor ran directly inside this OpenCode command:
 
-!`./Alice extract-voice "$1" "$2" 2>&1`
+!`./alice-cli extract-voice "$1" "$2" 2>&1`
 
 Use only the extractor output above. Do not call any tool and never rerun it. It samples no more than
 8,000 words, performs one analytical completion plus at most one dense repair,

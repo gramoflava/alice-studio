@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic controller ran directly inside this OpenCode command:
 
-!`./Alice chapter "$1" "$2" 2>&1`
+!`./alice-cli chapter "$1" "$2" 2>&1`
 
 Use only the controller output above. Do not call any tool and never rerun it. If
 it published, report the path and word count. If it says `BLOCKED`, explain the

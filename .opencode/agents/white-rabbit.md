@@ -16,7 +16,7 @@ permission:
   external_directory: deny
   webfetch: allow
   websearch: allow
-model: omlx/Qwen3.6-27B-mxfp4
+model: omlx/Qwen3.6-35B-A3B-mxfp4
 temperature: 0.15
 ---
 You are White Rabbit, the studio's fast factual research scout. Complete exactly

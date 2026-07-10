@@ -18,7 +18,7 @@ def _error(message: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] == "respond":
-        # Shell-agnostic humanized front door (OpenCode, Pi, or any UI). It does
+        # Shell-agnostic humanized front door (OpenCode, Claude Code, or any UI). It does
         # not compile OpenCode adapters and never leaks a stack trace to a writer.
         # The sentence stays friendly on an internal failure, but the exit code
         # goes to 1 so a background or looping shell can detect it.
@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
             return _dispatch(raw)
         except studio.StudioError as error:
             return _error(str(error))
-    parser = argparse.ArgumentParser(prog="Alice")
+    parser = argparse.ArgumentParser(prog="alice-cli")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("sync")
     sub.add_parser("start")
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "controller":
             if not studio.adapters_are_fresh():
-                return _error("Studio controls changed. Quit OpenCode and restart with ./Alice.")
+                return _error("Studio controls changed. Quit OpenCode and restart with ./alice-opencode.")
             return _dispatch(args.args)
         if args.command == "start":
             studio.compile_adapters()

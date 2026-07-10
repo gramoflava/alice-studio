@@ -17,7 +17,7 @@ permission:
     "cp *": allow
     "wc *": allow
     "test *": allow
-    "./Alice *": allow
+    "./alice-cli *": allow
   task:
     "*": deny
     "white-rabbit": allow
@@ -97,8 +97,11 @@ flowchart TD
   extracted voice candidate.
 - On `review_required`, show the diagnosis, artifact paths, and allowed actions;
   resolve only through the exact checkpoint ID, never from conversational
-  context alone. After any tool returns, summarize only its actual output; if
-  the controller blocks, explain the blocker.
+  context alone. After any `alice-*` tool returns, reply with its writer-facing
+  output verbatim and nothing else. Do not infer publication, completion, paths,
+  or a next step from the user's request or your earlier reasoning. A question or
+  checkpoint means the run is paused; only a controller result that explicitly
+  says the whole book is finished authorizes a completion claim.
 - The plan outcome may carry the White Queen's open questions — put them to the
   author and fold answers in via `alice-add-direction`.
 - After alice-run-story pauses on a new book's first chapter, the author's

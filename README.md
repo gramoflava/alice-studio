@@ -21,9 +21,9 @@ they are short reads, and how each one came to be is in [Trivia](#trivia).
 
 ## Start
 
-You need three things: [oMLX](https://omlx.dev) (or any OpenAI-compatible local
-server) with a few 20–27B models installed, Python 3.12+, and one of the two
-chat shells below.
+You need [oMLX](https://omlx.dev) (or any OpenAI-compatible local server) with a
+few 20–27B models installed and Python 3.12+. Install OpenCode when you want the
+conversational shell.
 
 All configuration lives in two files you create once:
 
@@ -37,24 +37,21 @@ installed models under `[models.*]`, and who does what under `[roles.*]` —
 swap any role to any model you have with a one-line edit. `.env` holds only the
 key and is never compiled into anything.
 
-## Chat shells
+## Entry points
 
-Talk to Alice through one of two local front ends — pick whichever you prefer:
+There are two supported entry points:
 
 ```sh
-./alice-pi          # Pi: lightweight, plain-language ("write the next chapter")
-./alice-opencode    # OpenCode: the fuller agent shell
+./alice-opencode    # conversational: "write the next chapter"
+./alice-cli doctor  # deterministic CLI: controller operations and diagnostics
 ```
 
 `./alice-opencode` loads `.env`, validates `Studio.toml`, compiles the hidden
-OpenCode adapters, and starts OpenCode. `./alice-pi` starts Pi against your oMLX
-provider with the Alice extension and a writing-director prompt (see
-[pi/README.md](pi/README.md)). Both reach the same deterministic controller and
-the same stories.
-
-The conversational director runs on Gemma 4 (MoE-fast, no thinking mode) so the
-chat loop stays snappy; override Pi's director with
-`ALICE_PI_MODEL=<id> ./alice-pi`.
+OpenCode adapters, and starts OpenCode. `./alice-cli` reaches the same controller
+directly for scripts, Claude Code, tests, diagnostics, and explicit operations.
+Both use `Studio.toml`; `[frontends.opencode]` sets the persistent director's
+context/output and compaction policy, while `[roles.*]` sets controller budgets.
+There is no second shell-specific model registry.
 
 Do not edit `.opencode/` directly. After changing a persona, voice,
 `Craft Rules.md`, or `Studio.toml`, quit your shell and relaunch it (OpenCode
@@ -78,7 +75,7 @@ and archival revisions live under `.alice/`.
 
 In a chat shell, just say it in plain language — “write the next chapter”,
 “keep going”, “write the whole book”, “what's next for my story?” The
-plain-language layer (`./Alice respond <verb>`) maps that to the controller and
+plain-language layer (`./alice-cli respond <verb>`) maps that to the controller and
 replies with one human sentence, no JSON or IDs. Inside OpenCode you can also
 use `/chapter "Book" 3`.
 
@@ -92,12 +89,12 @@ asks, and your answer resumes the book.
 In a terminal, the direct controller commands are:
 
 ```sh
-./Alice chapter "Book" 3
-./Alice story "Book"
-./Alice inspect "Book" 3
-./Alice revise "Book" 2 "make the storm arrive at night"
-./Alice ripple "Book" 2      # sync every later chapter with that revision
-./Alice extend "Book" "add a chapter where the traveller wakes"
+./alice-cli chapter "Book" 3
+./alice-cli story "Book"
+./alice-cli inspect "Book" 3
+./alice-cli revise "Book" 2 "make the storm arrive at night"
+./alice-cli ripple "Book" 2      # sync every later chapter with that revision
+./alice-cli extend "Book" "add a chapter where the traveller wakes"
 ```
 
 Claude Code is a first-class director shell too — see `CLAUDE.md`. The routing
@@ -106,7 +103,7 @@ and loop flowcharts every shell follows live in `Flows/`.
 For a new story, either describe its title and premise to Alice or run:
 
 ```sh
-./Alice start-story "Book" "initial premise"
+./alice-cli start-story "Book" "initial premise"
 ```
 
 This creates only a hidden intake and asks you to select an approved voice. It
@@ -114,7 +111,7 @@ does not write prose. After choosing a voice, Alice should create the canonical
 ready Bible with:
 
 ```sh
-./Alice plan-story "Book" voice-sci-fi-action "three chapters; final chapter ends the story"
+./alice-cli plan-story "Book" voice-sci-fi-action "three chapters; final chapter ends the story"
 ```
 
 If OpenCode asks you to provide a Bible for a fresh original story, restart it
@@ -123,8 +120,8 @@ through `./alice-opencode` so generated tools and instructions refresh.
 To reset one test story back to zero ground:
 
 ```sh
-./Alice reset-story "Book"        # dry-run
-./Alice reset-story "Book" --yes  # delete that book's story, Bible, work, archive, and intake artifacts
+./alice-cli reset-story "Book"        # dry-run
+./alice-cli reset-story "Book" --yes  # delete that book's story, Bible, work, archive, and intake artifacts
 ```
 
 Every writing command returns one JSON outcome: `published`,
@@ -133,20 +130,20 @@ Every writing command returns one JSON outcome: `published`,
 When review is required, use its exact checkpoint ID:
 
 ```sh
-./Alice resolve "Book" 3 <checkpoint-id> retry_hare
-./Alice resolve "Book" 3 <checkpoint-id> restart_from_brief
-./Alice resolve "Book" 3 <checkpoint-id> lower_minimum 1700
-./Alice resolve "Book" 3 <checkpoint-id> accept_style_exception
-./Alice resolve "Book" 3 <checkpoint-id> discard
+./alice-cli resolve "Book" 3 <checkpoint-id> retry_hare
+./alice-cli resolve "Book" 3 <checkpoint-id> restart_from_brief
+./alice-cli resolve "Book" 3 <checkpoint-id> lower_minimum 1700
+./alice-cli resolve "Book" 3 <checkpoint-id> accept_style_exception
+./alice-cli resolve "Book" 3 <checkpoint-id> discard
 ```
 
 ## Voices and reconstruction
 
 ```sh
-./Alice extract-voice SourceFolder "measured suspense"
-./Alice review-voice SourceFolder voice-measured-suspense
-./Alice approve-voice voice-measured-suspense
-./Alice deconstruct SourceFolder "New Book" voice-measured-suspense
+./alice-cli extract-voice SourceFolder "measured suspense"
+./alice-cli review-voice SourceFolder voice-measured-suspense
+./alice-cli approve-voice voice-measured-suspense
+./alice-cli deconstruct SourceFolder "New Book" voice-measured-suspense
 ```
 
 Voice extraction creates a root candidate file. Approval recompiles the hidden
@@ -155,8 +152,8 @@ skill adapter; restart OpenCode only to refresh its active catalog.
 ## Verification
 
 ```sh
-./Alice test      # the whole suite; green on a fresh clone, no setup needed
-./Alice doctor    # deterministic preflight: config, key, server, models, lease
+./alice-cli test      # the whole suite; green on a fresh clone, no setup needed
+./alice-cli doctor    # deterministic preflight: config, key, server, models, lease
 ```
 
 The automated suite uses mocked oMLX responses and runs against
@@ -184,7 +181,7 @@ prompt, is what you engineer. Here that engineering is deliberately boring:
   ("pilot before scaling").
 - **Verification is layered**: deterministic gates inside the pipeline, a
   second-model critique (Duchess judging, White Knight repairing), a mocked
-  test suite (`./Alice test`), and a preflight (`./Alice doctor`) that turns
+  test suite (`./alice-cli test`), and a preflight (`./alice-cli doctor`) that turns
   every environment failure into one plain sentence.
 - **Scheduling is intentionally absent.** Everything runs on your machine at
   your request; nothing waits on external triggers, so there are no cron jobs,
@@ -197,7 +194,6 @@ Tested with:
 | Component | Version |
 |-----------|---------|
 | [oMLX](https://omlx.dev) | 0.4.4 |
-| [Pi](https://pi.dev) | 0.79.8 (`@earendil-works/pi-coding-agent`) |
 | [OpenCode](https://opencode.ai) | 1.17.11 |
 | Python | 3.12+ |
 

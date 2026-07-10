@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic controller ran directly inside this OpenCode command:
 
-!`./Alice add-direction "$1" "$2" "$3" 2>&1`
+!`./alice-cli add-direction "$1" "$2" "$3" 2>&1`
 
 Arguments are `BOOK CHAPTER NOTES` — the chapter the direction belongs to and the
 author's intent for it. Use only the controller output above. Do not call any

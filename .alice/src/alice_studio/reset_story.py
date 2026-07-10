@@ -76,7 +76,7 @@ def reset_story(book_value: str, yes: bool = False) -> dict:
         "outcome": "reset" if yes else "dry_run",
         "book": book,
         "removed": [str(path.relative_to(ROOT)) for path in existing],
-        "command": f'./Alice reset-story "{book}" --yes',
+        "command": f'./alice-cli reset-story "{book}" --yes',
     }
 
 

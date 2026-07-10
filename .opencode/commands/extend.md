@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic controller ran directly inside this OpenCode command:
 
-!`./Alice extend "$1" "$2" 2>&1`
+!`./alice-cli extend "$1" "$2" 2>&1`
 
 Arguments are `BOOK INSTRUCTION` — what should happen in the new chapter(s),
 captured verbatim from the author. Use only the controller output above. Do not

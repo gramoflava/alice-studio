@@ -1,8 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "alice",
-  "model": "omlx/gemma-4-26b-a4b-it-4bit",
-  "small_model": "omlx/gemma-4-26b-a4b-it-4bit",
+  "model": "omlx/Qwen3.6-35B-A3B-mxfp4",
+  "small_model": "omlx/Qwen3.6-35B-A3B-mxfp4",
   "instructions": [
     "AGENTS.md"
   ],
@@ -28,12 +28,12 @@
           },
           "attachment": true,
           "limit": {
-            "context": 24576,
-            "output": 4096
+            "context": 13800,
+            "output": 1800
           }
         },
-        "gpt-oss-20b-MXFP4-Q8": {
-          "name": "GPT-OSS 20B",
+        "Cydonia-24B-v4.3-mlx-6Bit": {
+          "name": "Cydonia 24B v4.3",
           "modalities": {
             "input": [
               "text",
@@ -45,12 +45,12 @@
           },
           "attachment": true,
           "limit": {
-            "context": 24576,
+            "context": 16096,
             "output": 4096
           }
         },
-        "Qwen3.6-27B-mxfp4": {
-          "name": "Qwen 3.6 27B",
+        "Qwen3.6-35B-A3B-mxfp4": {
+          "name": "Qwen 3.6 35B-A3B",
           "modalities": {
             "input": [
               "text",
@@ -62,25 +62,8 @@
           },
           "attachment": true,
           "limit": {
-            "context": 24576,
-            "output": 4096
-          }
-        },
-        "Cydonia-24B-v4.3-oQ4": {
-          "name": "Cydonia 24B v4.3 (Mistral-Small)",
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "attachment": true,
-          "limit": {
-            "context": 24576,
-            "output": 4096
+            "context": 13800,
+            "output": 1800
           }
         }
       }
@@ -93,6 +76,6 @@
     "websearch": "deny"
   },
   "compaction": {
-    "auto": false
+    "auto": true
   }
 }

@@ -36,6 +36,12 @@ class RuntimeSeamTests(unittest.TestCase):
                 config = json.loads((opencode / "opencode.json").read_text())
                 options = config["provider"]["omlx"]["options"]
                 self.assertEqual(options["apiKey"], "{env:OMLX_API_KEY}")
+                models = config["provider"]["omlx"]["models"]
+                gemma = models["gemma-4-26b-a4b-it-4bit"]["limit"]
+                qwen = models["Qwen3.6-27B-mxfp4"]["limit"]
+                self.assertEqual(gemma, {"context": 13800, "output": 1800})
+                self.assertEqual(qwen, {"context": 22096, "output": 4096})
+                self.assertTrue(config["compaction"]["auto"])
 
     def test_stale_complete_manifest_is_marked_orphaned(self):
         with tempfile.TemporaryDirectory() as temp:

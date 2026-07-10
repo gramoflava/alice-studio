@@ -1,0 +1,9 @@
+#!/bin/sh
+# Alice Studio controller front door. OpenCode and direct shell callers use this
+# executable for plain-language responses or deterministic controller operations.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export PYTHONPATH="$ROOT/.alice/src${PYTHONPATH:+:$PYTHONPATH}"
+
+exec python3 -m alice_studio.cli "$@"

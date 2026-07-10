@@ -21,6 +21,12 @@ id = "Qwen3.6-27B-mxfp4"
 family = "qwen"
 label = "Qwen 3.6 27B"
 
+[frontends.opencode]
+# Keep the persistent director chat smaller than long controller prompts.
+input_budget = 12000
+max_output = 1800
+compaction = true
+
 [roles.alice]
 model = "gemma"         # director: fast MoE, no thinking mode — keeps chat snappy
 temperature = 0.2

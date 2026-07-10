@@ -2,7 +2,7 @@
 
 Every verb returns a single writer-facing line (via presentation.render).
 Controller progress (model timings, stage lines) is redirected to stderr so a
-calling shell — OpenCode, Pi, or a future app — captures only the human text on
+calling shell — OpenCode, Claude Code, or a future app — captures only the human text on
 stdout. This is the stable seam: a frontend is a thin adapter that sends the
 writer's intent here and shows what comes back.
 """

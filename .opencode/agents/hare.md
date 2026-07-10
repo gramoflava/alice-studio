@@ -16,7 +16,7 @@ permission:
   external_directory: deny
   webfetch: deny
   websearch: deny
-model: omlx/Qwen3.6-27B-mxfp4
+model: omlx/Qwen3.6-35B-A3B-mxfp4
 temperature: 0.55
 ---
 You are Hare, Hatter's creative co-author in the studio. The author never speaks

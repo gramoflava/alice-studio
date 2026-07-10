@@ -6,7 +6,7 @@ agent: alice
 Usage: `/deconstruct <source> "<new book>" <voice-pack>`.
 The bounded controller ran directly inside this OpenCode command:
 
-!`./Alice deconstruct "$1" "$2" "$3" 2>&1`
+!`./alice-cli deconstruct "$1" "$2" "$3" 2>&1`
 
 Use only the controller output above. Do not call any tool and never rerun it.
 On success, report the new Story Bible path and tell the user to review it and

@@ -50,6 +50,7 @@ class Studio:
         self.provider = data["provider"]
         self.models = data["models"]
         self.roles = data["roles"]
+        self.frontends = data.get("frontends", {})
         self.runtime = data["runtime"]
 
     # Internal roles fall back through aliases until a [roles.*] section
@@ -87,6 +88,30 @@ class Studio:
             timeout_seconds=int(role["timeout_seconds"]),
             thinking=bool(model.get("thinking", True)),
         )
+
+    def opencode_director_limits(self) -> dict[str, int]:
+        """Return the bounded OpenCode profile for the active director.
+
+        The controller's creative roles need larger prompts than the persistent
+        OpenCode chat. Keeping that chat budget here prevents a director routed
+        to an otherwise large writing model from allocating its full KV cache.
+        Older registries fall back to the Alice role budget.
+        """
+        config = self.frontends.get("opencode", {})
+        if not isinstance(config, dict):
+            raise StudioError("[frontends.opencode] must be a table")
+        director = self.role("alice")
+        input_budget = int(config.get("input_budget", director.input_budget))
+        max_output = int(config.get("max_output", director.max_output))
+        if input_budget <= 0 or max_output <= 0:
+            raise StudioError("OpenCode input_budget and max_output must be positive")
+        return {"context": input_budget + max_output, "output": max_output}
+
+    def opencode_compaction(self) -> bool:
+        config = self.frontends.get("opencode", {})
+        if not isinstance(config, dict):
+            raise StudioError("[frontends.opencode] must be a table")
+        return bool(config.get("compaction", False))
 
     @property
     def api_key(self) -> str:
@@ -207,6 +232,34 @@ def _voice_id(path: Path) -> str:
     raise StudioError(f"voice source has no voice-* name: {path.name}")
 
 
+def _opencode_model_limits(
+    studio: Studio, model_alias: str, fallback: dict[str, int]
+) -> dict[str, int]:
+    """Derive safe shell limits from the roles routed to one model.
+
+    Studio.toml role budgets are the source of truth. Keeping the generated
+    OpenCode context and output limits tied to them prevents a shell-only model
+    setting from silently allocating a larger prefill/KV cache than the
+    controller is configured to use.
+    """
+    routed = [
+        role for role in studio.roles.values()
+        if role.get("model") == model_alias
+    ]
+    # An installed model may be retained for occasional manual selection even
+    # when no controller role presently uses it. Give it the conservative
+    # director profile instead of failing adapter compilation or reviving a
+    # large, stale shell-only context setting.
+    if not routed:
+        return fallback
+    output = max(int(role["max_output"]) for role in routed)
+    context = max(
+        int(role["input_budget"]) + int(role["max_output"])
+        for role in routed
+    )
+    return {"context": context, "output": output}
+
+
 def compile_adapters() -> str:
     """Render hidden OpenCode adapters. Root sources always win."""
     studio = load_studio()
@@ -233,20 +286,26 @@ def compile_adapters() -> str:
         destination = skills / name / "SKILL.md"
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
+    director = studio.role("alice")
+    director_limits = studio.opencode_director_limits()
     models = {
         value["id"]: {
             "name": value.get("label", value["id"]),
             "modalities": {"input": ["text", "image"], "output": ["text"]},
             "attachment": True,
-            "limit": {"context": 24576, "output": 4096},
+            "limit": (
+                director_limits
+                if alias == director.model_alias
+                else _opencode_model_limits(studio, alias, director_limits)
+            ),
         }
-        for value in studio.models.values()
+        for alias, value in studio.models.items()
     }
     config = {
         "$schema": "https://opencode.ai/config.json",
         "default_agent": "alice",
-        "model": f"omlx/{studio.role('alice').model_id}",
-        "small_model": f"omlx/{studio.role('alice').model_id}",
+        "model": f"omlx/{director.model_id}",
+        "small_model": f"omlx/{director.model_id}",
         "instructions": ["AGENTS.md"],
         "provider": {
             studio.provider["name"]: {
@@ -262,7 +321,7 @@ def compile_adapters() -> str:
         "permission": {
             "external_directory": "deny", "skill": "deny", "webfetch": "deny", "websearch": "deny"
         },
-        "compaction": {"auto": False},
+        "compaction": {"auto": studio.opencode_compaction()},
     }
     (OPENCODE / "opencode.json").write_text(
         json.dumps(config, indent=2) + "\n", encoding="utf-8"

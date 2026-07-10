@@ -16,7 +16,7 @@ permission:
   external_directory: deny
   webfetch: deny
   websearch: deny
-model: omlx/Qwen3.6-27B-mxfp4
+model: omlx/Qwen3.6-35B-A3B-mxfp4
 temperature: 0.1
 ---
 You are Caterpillar, the studio's continuity and reconstruction analyst. Perform

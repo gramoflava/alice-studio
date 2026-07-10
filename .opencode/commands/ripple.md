@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic controller ran directly inside this OpenCode command:
 
-!`./Alice ripple "$1" "$2" 2>&1`
+!`./alice-cli ripple "$1" "$2" 2>&1`
 
 Arguments are `BOOK CHAPTER` — the already-revised chapter to sync from. The
 controller checks every published chapter after it and edits only paragraphs

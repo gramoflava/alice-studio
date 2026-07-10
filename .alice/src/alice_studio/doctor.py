@@ -1,6 +1,6 @@
 """Deterministic studio preflight — no model calls, answers in plain words.
 
-`./Alice doctor` prints one alice.outcome/v1 JSON with every check. The respond
+`./alice-cli doctor` prints one alice.outcome/v1 JSON with every check. The respond
 layer calls `preflight()` before anything that would talk to oMLX, so a missing
 config or a sleeping server costs the writer two seconds and one friendly
 sentence instead of a twenty-minute dead end inside a chapter run.

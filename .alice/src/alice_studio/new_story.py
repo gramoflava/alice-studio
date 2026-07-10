@@ -508,7 +508,7 @@ Chapter 01 and follow the detailed plan below.
             {"number": number, "title": title}
             for number, title in enumerate(titles, 1)
         ],
-        "next_action": f"./Alice chapter {json.dumps(book)} 1",
+        "next_action": f"./alice-cli chapter {json.dumps(book)} 1",
     }
 
 
@@ -576,13 +576,13 @@ def add_direction(book_value: str, notes_value: str, chapter: Optional[int] = No
     if chapter is None:
         text = _merge_global_direction(text, notes)
         scope = "global"
-        next_action = f"./Alice story {json.dumps(book)}"
+        next_action = f"./alice-cli story {json.dumps(book)}"
     else:
         if chapter < 1:
             raise PipelineError("chapter number must be positive")
         text = _merge_chapter_direction(book, text, chapter, notes)
         scope = f"chapter {chapter:02d}"
-        next_action = f"./Alice chapter {json.dumps(book)} {chapter}"
+        next_action = f"./alice-cli chapter {json.dumps(book)} {chapter}"
     atomic_write(bible, text)
     return {
         "schema": "alice.outcome/v1",
@@ -757,7 +757,7 @@ Return exactly this structure and nothing else:
         "chapters": [
             {"number": chapter["number"], "title": chapter["title"]} for chapter in chapters
         ],
-        "next_action": f"./Alice chapter {json.dumps(book)} {start_number}",
+        "next_action": f"./alice-cli chapter {json.dumps(book)} {start_number}",
     }
 
 

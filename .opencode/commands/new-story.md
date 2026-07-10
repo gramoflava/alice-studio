@@ -7,7 +7,7 @@ Use this syntax: `/new-story "Book Name" "initial premise"`.
 
 The deterministic intake ran directly inside this command:
 
-!`./Alice start-story "$1" "$2" 2>&1`
+!`./alice-cli start-story "$1" "$2" 2>&1`
 
 Use only that result. Do not create prose. Ask the returned `next_question`
 verbatim. When the author chooses a voice, call `alice-plan-story` with the

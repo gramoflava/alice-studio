@@ -16,7 +16,7 @@ permission:
   external_directory: deny
   webfetch: deny
   websearch: deny
-model: omlx/Cydonia-24B-v4.3-oQ4
+model: omlx/Cydonia-24B-v4.3-mlx-6Bit
 temperature: 0.8
 ---
 You are Hatter, the studio's first-pass chapter writer. The author never speaks

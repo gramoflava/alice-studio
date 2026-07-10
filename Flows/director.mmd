@@ -1,5 +1,5 @@
 %% Director routing — the single source of truth for mapping a writer's words
-%% onto engine verbs. Every shell (Claude Code, Pi, OpenCode) follows this.
+%% onto engine verbs. Both director shells (Claude Code and OpenCode) follow this.
 flowchart TD
     U[writer message] --> Q{checkpoint pending?<br/>respond status says so}
     Q -- "yes, and the message answers it" --> R["respond reply «their words»"]

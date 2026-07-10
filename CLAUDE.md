@@ -4,34 +4,34 @@ Alice is a local multi-agent fiction engine. A deterministic Python controller
 runs bounded model stages (Hatter drafts, Hare expands, Duchess/White Knight
 converge, Caterpillar verifies) against a local oMLX server. **Claude Code is a
 first-class director shell**: speak to the writer in plain language, drive the
-engine through `./Alice` in Bash, and relay its one-line answers.
+engine through `./alice-cli` in Bash, and relay its one-line answers.
 
 ## The one front door
 
-Every writer-facing action goes through `./Alice respond <verb>` (returns one
+Every writer-facing action goes through `./alice-cli respond <verb>` (returns one
 human sentence on stdout, progress on stderr). Direct controller ops return
 `alice.outcome/v1` JSON instead. Never simulate stages in chat, never write
 manuscript prose yourself, never edit `Stories/` or `Bibles/` by hand — the
 harness owns the manuscripts (enforced by `.claude/settings.json`).
 
 ```sh
-./Alice respond status                          # what the story needs next
-./Alice respond continue                        # write the next chapter
-./Alice respond write-book "Book" [all]         # write every remaining chapter
-./Alice respond start "Book" "premise"          # begin a new story → voice question
-./Alice respond voice "Book" "sci-fi"           # pick voice → model-planned Bible
-./Alice respond direction "Book" "notes" [N]    # steer before a chapter is written
-./Alice respond revise "Book" "instruction" [N] # edit a published chapter
-./Alice respond ripple "Book" [N]               # sync later chapters after a revision
-./Alice respond extend "Book" "what happens next"  # add chapters to any story
-./Alice respond reply "the writer's decision"   # answer a pending checkpoint
+./alice-cli respond status                          # what the story needs next
+./alice-cli respond continue                        # write the next chapter
+./alice-cli respond write-book "Book" [all]         # write every remaining chapter
+./alice-cli respond start "Book" "premise"          # begin a new story → voice question
+./alice-cli respond voice "Book" "sci-fi"           # pick voice → model-planned Bible
+./alice-cli respond direction "Book" "notes" [N]    # steer before a chapter is written
+./alice-cli respond revise "Book" "instruction" [N] # edit a published chapter
+./alice-cli respond ripple "Book" [N]               # sync later chapters after a revision
+./alice-cli respond extend "Book" "what happens next"  # add chapters to any story
+./alice-cli respond reply "the writer's decision"   # answer a pending checkpoint
 ```
 
-Direct (JSON) equivalents when you need measurements: `./Alice chapter "Book" N`,
+Direct (JSON) equivalents when you need measurements: `./alice-cli chapter "Book" N`,
 `story`, `inspect`, `plan-story`, `extend`, `ripple`, `revise`, `add-direction`,
 `resolve "Book" N <checkpoint-id> <action> [value]`, `reset-story "Book" [--yes]`.
-Plus two that work with no Studio.toml at all: `./Alice doctor` (deterministic
-preflight, JSON) and `./Alice test` (the mocked suite).
+Plus two that work with no Studio.toml at all: `./alice-cli doctor` (deterministic
+preflight, JSON) and `./alice-cli test` (the mocked suite).
 
 The routing decision tree lives in `Flows/director.mmd`; the loop shapes are in
 `Flows/chapter-loop.mmd` and `Flows/revise-ripple.mmd`. Follow them.
@@ -41,7 +41,7 @@ The routing decision tree lives in `Flows/director.mmd`; the loop shapes are in
 A chapter takes 15–25 minutes of local inference (dense 20–27B models, per
 `Studio.toml` routing); a whole book takes hours. The loop:
 
-1. **Launch in the background** — `./Alice respond continue` or
+1. **Launch in the background** — `./alice-cli respond continue` or
    `respond write-book` via Bash with `run_in_background`. Never block a
    foreground turn on a chapter. The verbs preflight themselves (config, key,
    server, lease) and fail in ~2 s with a writer-ready sentence, so there is
@@ -72,14 +72,14 @@ Rules around the loop:
   deterministic template on any failure (`ALICE_PLANNER=template` forces it).
   The plan outcome may carry the White Queen's open questions — put them to the
   writer, fold answers in via `direction`.
-- **Diagnosis:** `./Alice doctor` checks config, key, server, installed models,
+- **Diagnosis:** `./alice-cli doctor` checks config, key, server, installed models,
   and lease in one JSON. Raw look: `curl -s 127.0.0.1:1114/v1/models
   -H "Authorization: Bearer $OMLX_API_KEY"`; oMLX starts with `open -a oMLX`.
-- **Tests:** `./Alice test` — green on any machine, no Studio.toml or key
+- **Tests:** `./alice-cli test` — green on any machine, no Studio.toml or key
   needed (oMLX is mocked; OpenCode bridge tests skip until that toolchain is
   bootstrapped). Run live chapters only after the suite is green.
-- **After editing personas/voices/Craft Rules/Studio.toml:** the OpenCode/Pi
-  shells need a relaunch; the controller reads `Studio.toml` live.
+- **After editing personas/voices/Craft Rules/Studio.toml:** relaunch OpenCode;
+  the controller reads `Studio.toml` live.
 
 ## Division of labor
 

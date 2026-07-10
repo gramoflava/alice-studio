@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic review packet is embedded below:
 
-!`./Alice review-voice "$1" "$2" 2>&1`
+!`./alice-cli review-voice "$1" "$2" 2>&1`
 
 Use only this packet. Do not call tools, edit files, approve the pack, or imitate
 the source. Compare the candidate's claims against the preserved sample and

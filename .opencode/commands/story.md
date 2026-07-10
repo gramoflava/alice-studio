@@ -5,7 +5,7 @@ agent: alice
 
 The deterministic controller ran directly inside this OpenCode command:
 
-!`./Alice story "$ARGUMENTS" 2>&1`
+!`./alice-cli story "$ARGUMENTS" 2>&1`
 
 Use only the controller output above. Do not call any tool and never rerun it.
 Report published chapters. On `BLOCKED`, explain the exact diagnostic and offer

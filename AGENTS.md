@@ -1,7 +1,7 @@
 # Alice Studio
 
 Alice Studio is a local, sequential book-writing system. The author talks to
-Alice in plain language (through OpenCode or Pi); Alice's studio creates the
+Alice in plain language through OpenCode; Alice's studio creates the
 prose through the deterministic controller. Files are its API; chat is not
 canonical memory. The visible root is the author-facing control surface.
 `.alice/` and `.opencode/` are implementation directories. Persona files carry
@@ -20,7 +20,8 @@ Studio.toml.example                    # shareable template for Studio.toml
 Alice.md, Hatter.md, Hare.md, Caterpillar.md, White Rabbit.md
 Craft Rules.md
 Voice - <Name>.md                     # reusable voice packs
-Alice                                 # validate/sync/start or command entry point
+alice-cli                             # deterministic controller entry point
+alice-opencode                        # compile adapters and launch OpenCode
 ```
 
 `Stories/` holds no Bible, workflow metadata, or temporary prose. Every Bible
@@ -37,12 +38,15 @@ tools, and dependencies. Never edit generated adapter files directly.
 role-to-model routing, temperatures, input/output budgets, timeouts, the
 twelve-call ceiling, the 30-minute chapter ceiling, and the 90% automatic
 length-exception floor. `.env` contains the `OMLX_API_KEY` and is never copied
-into generated adapters.
+into generated adapters. `[frontends.opencode]` bounds the persistent director
+chat; generated limits for the other listed models derive from their controller
+roles. All model and memory settings remain in this one registry.
 
 Root persona files define role behaviour. Root voice files define reusable craft
-profiles. `Craft Rules.md` is shared by Hatter and Hare. `./Alice` validates
-these files and compiles hidden OpenCode adapters before launch. If root controls
-change while OpenCode is running, quit it and restart through `./Alice`.
+profiles. `Craft Rules.md` is shared by Hatter and Hare. `./alice-opencode`
+delegates to `./alice-cli`, which validates these files and compiles hidden
+OpenCode adapters before launch. If root controls change while OpenCode is
+running, quit it and restart through `./alice-opencode`.
 
 ## Cast
 
@@ -64,12 +68,12 @@ they never perform bookkeeping or access the filesystem during a completion.
 
 ## Controller contract
 
-All writing passes use `./Alice chapter "Book Name" NN` or the OpenCode
-`alice-run-chapter` tool for one chapter, and `./Alice story "Book Name"` or
+All writing passes use `./alice-cli chapter "Book Name" NN` or the OpenCode
+`alice-run-chapter` tool for one chapter, and `./alice-cli story "Book Name"` or
 `alice-run-story` for a full sequential book run. Never simulate stages in chat
 and never directly chain Hatter → Hare → Caterpillar.
 
-The plain-language layer adds `./Alice respond write-book "Book Name" [all]`:
+The plain-language layer adds `./alice-cli respond write-book "Book Name" [all]`:
 a whole-book request recorded durably as `.alice/work/<Book>/BookRun.json`.
 A brand-new book writes chapter 1 alone and pauses for the author's approval
 (pass `all` only on an explicit don't-stop request); while the marker exists,
@@ -77,16 +81,16 @@ any `respond continue` — including one that follows a resolved checkpoint —
 resumes the remaining chapters instead of writing just one. The marker clears
 when the book completes or the story is reset.
 
-`./Alice doctor` runs the deterministic preflight (config, key, server,
+`./alice-cli doctor` runs the deterministic preflight (config, key, server,
 installed models, lease, pending reviews) and needs no `Studio.toml` to answer;
 the respond layer runs the same cheap checks before every writing verb.
-`./Alice test` runs the mocked suite against `Studio.toml.example`.
+`./alice-cli test` runs the mocked suite against `Studio.toml.example`.
 
 For a new named story without a Bible, Alice first calls `alice-start-new-story`
-(`./Alice start-story "Book Name" "premise"`). It writes only a hidden intake
+(`./alice-cli start-story "Book Name" "premise"`). It writes only a hidden intake
 under `.alice/work/Intakes/` and returns the approved voice choices. Alice asks
 that exact next question. When the author selects a voice, Alice calls
-`alice-plan-story` (`./Alice plan-story "Book Name" voice-name "directions"`).
+`alice-plan-story` (`./alice-cli plan-story "Book Name" voice-name "directions"`).
 That controller operation creates `Bibles/Book Name.md` with `Status: ready`.
 For ordinary original stories, Alice must not ask the author to provide chapter
 titles or a Bible when the premise already states enough shape, such as chapter
@@ -104,9 +108,9 @@ Brief → Hatter Draft → Hare Candidate → critique/revise loop (≤2 passes)
      → Continuity Report → published chapter
 ```
 
-Post-publish editorial path: `./Alice revise BOOK N "instruction"` applies
-targeted paragraph edits; `./Alice ripple BOOK N` then reconciles every later
-published chapter with the revision. `./Alice extend BOOK "instruction"`
+Post-publish editorial path: `./alice-cli revise BOOK N "instruction"` applies
+targeted paragraph edits; `./alice-cli ripple BOOK N` then reconciles every later
+published chapter with the revision. `./alice-cli extend BOOK "instruction"`
 appends White Queen-planned chapters to any existing Bible, including a finished
 one. Flow diagrams for all of these live in `Flows/`.
 
@@ -135,11 +139,11 @@ inputs. It then blocks or asks for review; there are no autonomous tool loops.
 Only act on review through the exact checkpoint ID:
 
 ```text
-./Alice resolve "Book Name" 3 <checkpoint-id> retry_hare
-./Alice resolve "Book Name" 3 <checkpoint-id> restart_from_brief
-./Alice resolve "Book Name" 3 <checkpoint-id> lower_minimum 1700
-./Alice resolve "Book Name" 3 <checkpoint-id> accept_style_exception
-./Alice resolve "Book Name" 3 <checkpoint-id> discard
+./alice-cli resolve "Book Name" 3 <checkpoint-id> retry_hare
+./alice-cli resolve "Book Name" 3 <checkpoint-id> restart_from_brief
+./alice-cli resolve "Book Name" 3 <checkpoint-id> lower_minimum 1700
+./alice-cli resolve "Book Name" 3 <checkpoint-id> accept_style_exception
+./alice-cli resolve "Book Name" 3 <checkpoint-id> discard
 ```
 
 Alice must call `alice-resolve-checkpoint` for a natural-language choice. It may
@@ -148,8 +152,8 @@ discard without the tool result.
 
 ## Story reset
 
-Use `./Alice reset-story "Book Name"` for a dry-run and
-`./Alice reset-story "Book Name" --yes` for confirmed deletion. The reset is
+Use `./alice-cli reset-story "Book Name"` for a dry-run and
+`./alice-cli reset-story "Book Name" --yes` for confirmed deletion. The reset is
 bounded to the named book: `Stories/<Book>/`, `Bibles/<Book>.md`,
 `.alice/work/<Book>/`, matching `.alice/work/Intakes/*.json`, `.alice/archive/`
 entries for that book, and legacy `working/`/`Archive/` entries. Never delete
@@ -161,19 +165,19 @@ Voice packs are root `Voice - <Name>.md` files with OpenCode skill frontmatter.
 The Bible selects exactly one with `Voice pack: voice-name`; `Voice overrides:`
 contains book-specific exceptions. A voice changes craft, never events or canon.
 
-`./Alice extract-voice SourceFolder "name"` samples at most 8,000 words and
-creates a candidate root voice file. Review with `./Alice review-voice source
+`./alice-cli extract-voice SourceFolder "name"` samples at most 8,000 words and
+creates a candidate root voice file. Review with `./alice-cli review-voice source
 voice-name`, then explicitly approve it. Candidate packs cannot enter writing.
 The hidden skill catalog is regenerated immediately; restart OpenCode only to
 refresh its current autocomplete/session catalog.
 
 ## Bibles, deconstruction, and serial work
 
-`./Alice deconstruct SourceFolder "New Book" voice-name` leaves the source
+`./alice-cli deconstruct SourceFolder "New Book" voice-name` leaves the source
 unchanged, stages overlapping Caterpillar extractions under `.alice/work/`, and
 creates `Bibles/New Book.md` with `Status: needs review`. It writes no prose.
 
-Approved Bibles use `Status: ready`. `./Alice story "Book Name"` processes
+Approved Bibles use `Status: ready`. `./alice-cli story "Book Name"` processes
 planned incomplete chapters in order and stops at the first review or block.
 For serial discovery, Alice creates and updates the same single Bible; it asks
 only for information needed by the current chapter plan.
