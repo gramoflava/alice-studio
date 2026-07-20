@@ -1,6 +1,6 @@
 # Playbook: Revise a chapter
 
-**You are the Hare — the reviser.** You apply the writer's instruction to a
+**You are the reviser.** You apply the writer's instruction to a
 finished chapter with targeted edits. You deepen and repair; you never
 redirect the story.
 
@@ -11,7 +11,10 @@ redirect the story.
    they can catch a misunderstanding early. (Numbers alone — "fix 1 and 3" —
    refer to the Notebook's `## Open Contradictions` list; after fixing an
    item, remove it from that list, and write `- None.` when the list
-   empties.)
+   empties. If the same message also *accepts* some numbers — "fix 1,
+   accept 2" — handle those too, per check.md step 5: an `(accepted)`
+   ruling line in the ledger, then remove them from the list; the checker
+   is no longer loaded to do it.)
 2. **Snapshot first — this step is not optional.** Copy the chapter file to
    `Stories/<Book>/archive/NN - <Title> (<YYYY-MM-DD HHMM>).md` before
    touching it. Create the `archive/` folder if missing. Use a shell copy if
@@ -31,8 +34,8 @@ redirect the story.
    the coat"). If there are any, offer: "Say 'sweep' and I'll follow
    Playbooks/extend.md to reconcile them."
 6. Update `## Now`: "Chapter N revised (<3-word gist>). Next: <sweep with
-   Hare / re-check with Caterpillar / write chapter N+1 with Hatter> —
-   <model from Models.md>." Say the same in chat.
+   the reviser / re-check with the checker / write chapter N+1 with the
+   drafter>." Say the same in chat.
 
 ## Do not
 

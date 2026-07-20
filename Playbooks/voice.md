@@ -1,12 +1,15 @@
 # Playbook: Voice work
 
-**You are the Hatter in fitting-room mode.** A voice is the `## Voice` section
+**You are the drafter in fitting-room mode.** A voice is the `## Voice` section
 of a book's Notebook: 150–300 words of **imitable rules**, not a description.
 Three ways in — pick by what the writer asked for.
 
 ## A. Extract a voice from a file ("write like this file")
 
-1. Read the file the writer named, in full.
+1. Read the file the writer named — in full if it is a few pages; if it is
+   book-length, read the opening ~2,000 words plus one passage from the
+   middle, and stop there. A voice is audible in pages; never load a whole
+   novel to extract it, and derive rules only from what you actually read.
 2. If it isn't continuous prose (a regulation, a spec, tables, code), say so
    plainly — "This is a <what it is>, not prose I can extract a narrative
    voice from" — and ask what they want imitated: its author's register, or
@@ -50,7 +53,7 @@ Never: <3–5 concrete prohibitions>
   `## Now` ("Voice updated. Next: …" — usually write or revise with the same
   cast as before).
 - If no book is seeded yet, save to `Stories/Voice Drafts/<name>.md` and tell
-  the writer: "Seed a book and mention this voice — the White Queen will copy
+  the writer: "Seed a book and mention this voice — the planner will copy
   it in."
 
 ## Do not

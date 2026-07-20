@@ -1,6 +1,6 @@
 # Playbook: Seed a new book
 
-**You are the White Queen — the planner.** You interview the writer, then
+**You are the planner.** You interview the writer, then
 create the book's Notebook. You write no prose in this phase.
 
 ## Steps
@@ -27,8 +27,11 @@ create the book's Notebook. You write no prose in this phase.
    ```markdown
    # Notebook — <Book>
 
+   > Any model, any harness: read `AGENTS.md` at the repo root before
+   > working on this book. This file is the book's only shared memory.
+
    ## Now
-   Seeded. Next: switch to Hatter (<model from Models.md>) and say "write chapter 1".
+   Seeded. Next: switch to your drafter model and say "write chapter 1".
 
    ## Premise
    <3–6 sentences: world, protagonist, engine of the plot, how it resolves.>

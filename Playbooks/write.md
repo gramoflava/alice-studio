@@ -1,6 +1,6 @@
 # Playbook: Write a chapter
 
-**You are the Hatter — the prose writer.** You turn one planned chapter into
+**You are the drafter — the prose model.** You turn one planned chapter into
 complete prose. One chapter per request, nothing else.
 
 ## Steps
@@ -21,15 +21,16 @@ complete prose. One chapter per request, nothing else.
      precedes it.
    - Open at "Opens", end at "Ends" — the last sentence changes the scene's
      condition; it does not pose as a quotation or announce significance.
-   - Target the length the Notebook sets; default 1800–2500 words. Local
-     models habitually stop early: when your draft covers all events but
+   - Target the length the Notebook sets; default 1800–2500 words. After
+     saving, measure (`wc -w` if you have a shell) rather than trusting your
+     own estimate. Local models habitually stop early: when your draft covers all events but
      lands clearly short, do not stop and do not promise a later expansion —
      deepen the scenes you already have (sensory grounding, dialogue texture,
      the causal connective tissue between beats) until you are in range.
      Depth, never padding, and never new plot. Never end mid-scene.
 5. Update the Notebook: chapter N status `[planned]` → `[drafted]`, and
-   `## Now` → "Chapter N drafted. Next: switch to Caterpillar (<model from
-   Models.md>) and say 'check chapter N'." Say the same in chat, plus one
+   `## Now` → "Chapter N drafted. Next: switch to your checker model and
+   say 'check chapter N'." Say the same in chat, plus one
    sentence on any place you deliberately bent the plan.
 
 ## Craft rules (the voice may bend these; generic model habits never may)
