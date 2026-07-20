@@ -25,6 +25,8 @@ you:  "check chapter 1"
         "Fix any of these? Give me the numbers, or say 'accept'."
       (switch to your reviser model, if fixing)
 you:  "fix 1 and 3"   …then back to "write chapter 2"
+you:  "compile the book"
+      → a full manuscript and EPUB land in Stories/<Book>/Exports/
 ```
 
 At every step the model ends by telling you what's next and which persona to
@@ -83,7 +85,23 @@ it belongs. Tedious but dependable — the files, not the chat, are the book.
 | `Stories/<Book>/Notebook.md` | The book's memory: premise, voice, characters, chapter plan, continuity ledger, open contradictions, `## Now` |
 | `Stories/<Book>/NN - Title.md` | The chapters — plain prose files |
 | `Stories/<Book>/archive/` | Snapshots taken before every revision |
+| `Stories/<Book>/Exports/` | Rebuildable full-book Markdown and EPUB files |
 | `CLAUDE.md` | Claude Code's role: librarian/mechanic, never writes prose |
+
+## Compile a finished book
+
+Ask any model with shell access to “compile the book”, or run:
+
+```sh
+./alice-compile "Book Name" --author "Author Name"
+```
+
+This combines the numbered chapter files, in order, into
+`Stories/Book Name/Exports/Book Name.md` and a reader-ready `.epub` beside it.
+It uses only Python's standard library—no Pandoc, Calibre, Word, package install,
+or model call. Re-run it after revisions; exports are derived files and the
+chapter Markdown remains the source of truth. Omit `--author` when you do not
+want to add a name yet.
 
 ## Principles
 

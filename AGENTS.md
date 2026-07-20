@@ -22,6 +22,7 @@ or, if there is exactly one, use it.
 | "fix / revise / change chapter N…" | `Playbooks/revise.md` |
 | anything about voice or style | `Playbooks/voice.md` |
 | "more chapters", "what happens next", "sweep the later chapters" | `Playbooks/extend.md` |
+| "compile / export the book", "make an EPUB", "full manuscript" | `Playbooks/compile.md` |
 | "status", "where were we?" | Read the Notebook, verify it against the files on disk (see "When files and Notebook disagree"), report `## Now` and the chapter statuses. No playbook needed. |
 
 Follow one playbook per request. Do not mix phases: seeding never writes
