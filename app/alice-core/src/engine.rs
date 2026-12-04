@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{Config, Persona};
+use crate::custom::CustomLayer;
 use crate::llm::{ChatRequest, LlmClient, Message};
 use crate::session::Session;
 use crate::tools;
@@ -50,6 +51,7 @@ pub enum EngineEvent {
 pub struct Engine {
     pub workspace_root: PathBuf,
     pub config: Config,
+    pub custom: CustomLayer,
     pub client: LlmClient,
     pub session: Session,
     system_prompt: String,
@@ -58,10 +60,12 @@ pub struct Engine {
 impl Engine {
     pub fn new(workspace_root: PathBuf, config: Config, session: Session) -> Result<Self> {
         let client = LlmClient::new(&config.endpoint, &config.api_key);
-        let system_prompt = build_alice_system_prompt(&workspace_root)?;
+        let custom = CustomLayer::load(&workspace_root)?;
+        let system_prompt = build_alice_system_prompt(&workspace_root, &custom)?;
         Ok(Self {
             workspace_root,
             config,
+            custom,
             client,
             session,
             system_prompt,
@@ -179,7 +183,11 @@ impl Engine {
                             "read_file" => tools::exec_read_file(&self.workspace_root, &args),
                             "write_file" => tools::exec_write_file(&self.workspace_root, &args),
                             "edit_file" => tools::exec_edit_file(&self.workspace_root, &args),
-                            "run_lint" => tools::exec_run_lint(&self.workspace_root, &args),
+                            "run_lint" => tools::exec_run_lint(
+                                &self.workspace_root,
+                                &args,
+                                &self.custom.toml.lint,
+                            ),
                             other => Err(anyhow::anyhow!("unknown tool: {other}")),
                         }
                     };
@@ -243,7 +251,9 @@ impl Engine {
         }
 
         if persona == Persona::Cheshire {
-            if let Err(e) = tools::validate_cheshire_files(&files) {
+            if let Err(e) =
+                tools::validate_cheshire_files_with_config(&files, &self.custom.toml.cheshire)
+            {
                 return format!("Crew firewall error: {e}");
             }
         }
@@ -253,10 +263,15 @@ impl Engine {
             .join("studio")
             .join("crew")
             .join(format!("{}.md", persona.as_str()));
-        let role_prompt = match fs::read_to_string(&role_file) {
+        let mut role_prompt = match fs::read_to_string(&role_file) {
             Ok(s) => s,
             Err(e) => return format!("Crew error: missing {}: {e}", role_file.display()),
         };
+        if let Some(extra) = self.custom.crew_addition(persona.as_str()) {
+            role_prompt.push_str(&format!(
+                "\n\n---\n\n## User Custom Instructions\n\n{extra}\n"
+            ));
+        }
 
         let mut user_payload = String::new();
         user_payload.push_str(instruction);
@@ -371,7 +386,7 @@ impl Engine {
     }
 }
 
-fn build_alice_system_prompt(root: &PathBuf) -> Result<String> {
+fn build_alice_system_prompt(root: &PathBuf, custom: &CustomLayer) -> Result<String> {
     let agents_path = root.join("AGENTS.md");
     if !agents_path.exists() {
         bail!(
@@ -381,13 +396,34 @@ fn build_alice_system_prompt(root: &PathBuf) -> Result<String> {
     }
     let agents = fs::read_to_string(&agents_path)?;
     let craft = fs::read_to_string(root.join("studio").join("craft.md")).unwrap_or_default();
-    Ok(format!(
-        "{agents}\n\n---\n\n{craft}\n\n---\n\n\
+    let mut prompt = format!("{agents}\n\n---\n\n{craft}");
+
+    if let Some(extra) = &custom.craft_extra {
+        prompt.push_str(&format!(
+            "\n\n---\n\n## User Custom Craft Rules (from custom/craft.md)\n\n{extra}"
+        ));
+    }
+
+    if !custom.custom_voices.is_empty() {
+        let list = custom
+            .custom_voices
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| format!("- `custom/voices/{}`", n.to_string_lossy())))
+            .collect::<Vec<_>>()
+            .join("\n");
+        prompt.push_str(&format!(
+            "\n\n---\n\n## User Custom Voices Available\n\nRead these with `read_file` when the writer asks for one:\n{list}"
+        ));
+    }
+
+    prompt.push_str(
+        "\n\n---\n\n\
          ## Harness Notes\n\
          - Use your file tools (`list_files`, `read_file`, `write_file`, `edit_file`) to manage `Books/<Book>/`.\n\
-         - Use `run_lint` after writing or revising any chapter.\n\
-         - Use `call_crew` to dispatch `cheshire` (chapter prose ONLY — firewall enforced), `caterpillar`, and `white-rabbit`.\n"
-    ))
+         - Use `run_lint` after writing or revising any chapter (respects `custom/studio.toml` thresholds automatically).\n\
+         - Use `call_crew` to dispatch `cheshire` (chapter prose ONLY — firewall enforced), `caterpillar`, and `white-rabbit`.\n",
+    );
+    Ok(prompt)
 }
 
 /// Keeps the last 6 messages verbatim and trims huge older tool results (like full file reads)

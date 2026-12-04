@@ -21,6 +21,13 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # pragma: no cover
+    tomllib = None
+
+ROOT = Path(__file__).resolve().parent.parent
+
 META_RE = re.compile(
     r"^\s*(Beat \d+:|Comment:|Status:\s*[^\w]|Chapter \d+:|TODO\b|FIXME\b|\bXXX\b"
     r"|<\w*ARTIFACT|\[[^\]]*ARTIFACT|\[[^\]]+\]\(https?://)",
@@ -54,7 +61,39 @@ def split_title_and_body(text: str) -> tuple[str, str]:
     return "", text.strip()
 
 
+def load_lint_config() -> dict:
+    cfg = {
+        "min_words": None,
+        "max_words": None,
+        "max_em_dashes": 6,
+        "max_semicolons": 4,
+        "max_watch_per_1k": 6.0,
+        "max_still_count": 8,
+        "min_repeat_count": 7,
+        "max_chain_words": 35,
+        "max_chain_commas": 4,
+        "min_rhythm_cv": 0.30,
+        "check_title_echo": True,
+        "extra_stop_words": [],
+        "banned_phrases": [],
+    }
+    toml_path = ROOT / "custom" / "studio.toml"
+    if tomllib is not None and toml_path.is_file():
+        try:
+            data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+            for k, v in data.get("lint", {}).items():
+                if k in cfg:
+                    cfg[k] = v
+        except Exception:
+            pass
+    return cfg
+
+
 def analyze_chapter(path: Path, min_words: int | None = None) -> dict:
+    cfg = load_lint_config()
+    if min_words is not None:
+        cfg["min_words"] = min_words
+
     text = path.read_text(encoding="utf-8")
     title, body = split_title_and_body(text)
     words = len(body.split())
@@ -62,8 +101,10 @@ def analyze_chapter(path: Path, min_words: int | None = None) -> dict:
     fails: list[str] = []
     warns: list[str] = []
 
-    if min_words is not None and words < min_words:
-        fails.append(f"length {words} words < minimum {min_words}")
+    if cfg["min_words"] is not None and words < cfg["min_words"]:
+        fails.append(f"length {words} words < minimum {cfg['min_words']}")
+    if cfg["max_words"] is not None and words > cfg["max_words"]:
+        warns.append(f"length {words} words > configured max {cfg['max_words']}")
 
     meta_hit = META_RE.search(body)
     if meta_hit:
@@ -73,7 +114,7 @@ def analyze_chapter(path: Path, min_words: int | None = None) -> dict:
     if art_hit and not re.search(r"</" + re.escape(art_hit.group(1)) + r">", text):
         fails.append("unclosed artifact marker")
 
-    if title and len(title) >= 4 and norm(title) in norm(body):
+    if cfg["check_title_echo"] and title and len(title) >= 4 and norm(title) in norm(body):
         fails.append(f"chapter title {title!r} echoed verbatim inside prose")
 
     paras = [p.strip() for p in re.split(r"\n\s*\n", body) if len(p.split()) > 3]
@@ -101,34 +142,47 @@ def analyze_chapter(path: Path, min_words: int | None = None) -> dict:
 
     # Mechanical prose-quality warnings
     n_semi = body.count(";")
-    if n_semi > 4:
-        warns.append(f"{n_semi} semicolons (check for stiffness or overuse)")
+    if n_semi > cfg["max_semicolons"]:
+        warns.append(f"{n_semi} semicolons (limit {cfg['max_semicolons']}; check for stiffness)")
 
     n_dash = body.count("—")
-    if n_dash > 6:
-        warns.append(f"{n_dash} em dashes (use sparingly)")
+    if n_dash > cfg["max_em_dashes"]:
+        warns.append(f"{n_dash} em dashes (limit {cfg['max_em_dashes']}; use sparingly)")
 
     watch_count = len(WATCH_RE.findall(body))
     watch_per_k = watch_count * 1000.0 / max(1, words)
-    if watch_per_k > 6.0:
-        warns.append(f"{watch_count} watch/look-family verbs ({watch_per_k:.1f}/1k words; aim ≤6)")
+    if watch_per_k > cfg["max_watch_per_1k"]:
+        warns.append(
+            f"{watch_count} watch/look-family verbs ({watch_per_k:.1f}/1k words; aim ≤{cfg['max_watch_per_1k']})"
+        )
 
     still_count = len(re.findall(r"\bstill\b", body, re.I))
-    if still_count >= 8:
+    if still_count >= cfg["max_still_count"]:
         warns.append(f"'still' used {still_count}x (hedges piling up)")
 
-    tokens = [w for w in re.findall(r"[a-z]{5,}", body.lower()) if w not in STOP_WORDS]
-    top_rep = [(w, c) for w, c in Counter(tokens).most_common(10) if c >= 7]
+    stop_set = STOP_WORDS | {w.strip().lower() for w in cfg["extra_stop_words"] if w.strip()}
+    lower_body = body.lower()
+    tokens = [w for w in re.findall(r"[a-z]{5,}", lower_body) if w not in stop_set]
+    top_rep = [(w, c) for w, c in Counter(tokens).most_common(10) if c >= cfg["min_repeat_count"]]
     if top_rep:
         warns.append(
             "heavy content-word repetition: " + ", ".join(f"{w}×{c}" for w, c in top_rep)
         )
 
+    for phrase in cfg["banned_phrases"]:
+        p = phrase.strip()
+        if p and p.lower() in lower_body:
+            warns.append(f"custom banned phrase matched: {p!r}")
+
     all_sents = [s.strip() for s in SENT_RE.split(body) if len(s.split()) > 2]
-    chains = [s for s in all_sents if len(s.split()) > 35 and s.count(",") >= 4]
+    chains = [
+        s
+        for s in all_sents
+        if len(s.split()) > cfg["max_chain_words"] and s.count(",") >= cfg["max_chain_commas"]
+    ]
     if chains:
         warns.append(
-            f"{len(chains)} chain sentence(s) >35 words with 4+ commas "
+            f"{len(chains)} chain sentence(s) >{cfg['max_chain_words']} words with {cfg['max_chain_commas']}+ commas "
             f"(first: {chains[0][:60]!r})"
         )
 
@@ -137,7 +191,7 @@ def analyze_chapter(path: Path, min_words: int | None = None) -> dict:
     if len(lens) >= 30:
         mean = sum(lens) / len(lens)
         sd = (sum((x - mean) ** 2 for x in lens) / len(lens)) ** 0.5
-        if mean > 0 and (sd / mean) < 0.30:
+        if mean > 0 and (sd / mean) < cfg["min_rhythm_cv"]:
             warns.append(
                 f"sentence lengths near-uniform (mean {mean:.1f}, sd {sd:.1f}) — vary rhythm"
             )

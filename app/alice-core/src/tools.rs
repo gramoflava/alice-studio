@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::custom::{CheshireConfig, LintConfig};
 use crate::lint;
 
 pub fn alice_tool_definitions() -> Vec<Value> {
@@ -130,8 +131,12 @@ pub fn resolve_safe_path(workspace_root: &Path, rel: &str) -> Result<PathBuf> {
 }
 
 /// Enforces Cheshire's strict context firewall: never allow Bible.md, State.md, Timeline.md,
-/// or anything outside Books/ chapter prose to poison the unbiased cold-read.
+/// or anything outside configured prose extensions to poison the unbiased cold-read.
 pub fn validate_cheshire_files(files: &[String]) -> Result<()> {
+    validate_cheshire_files_with_config(files, &CheshireConfig::default())
+}
+
+pub fn validate_cheshire_files_with_config(files: &[String], cfg: &CheshireConfig) -> Result<()> {
     if files.is_empty() {
         bail!("Cheshire requires at least one chapter prose file");
     }
@@ -142,10 +147,34 @@ pub fn validate_cheshire_files(files: &[String]) -> Result<()> {
             || lower.ends_with("timeline.md")
             || lower.ends_with("notebook.md")
             || lower.contains("studio/")
+            || lower.contains("custom/")
         {
             bail!(
-                "Cheshire context firewall blocked {f:?}: Cheshire may read ONLY chapter prose, never Bible/State/Timeline or studio files"
+                "Cheshire context firewall blocked {f:?}: Cheshire may read ONLY chapter prose, never Bible/State/Timeline or studio/custom files"
             );
+        }
+        for blocked in &cfg.extra_blocked_names {
+            let b = blocked.trim().to_ascii_lowercase();
+            if !b.is_empty() && lower.contains(&b) {
+                bail!("Cheshire context firewall blocked {f:?} (matched custom rule {blocked:?})");
+            }
+        }
+        if !cfg.prose_extensions.is_empty() {
+            let ext = Path::new(f)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let allowed = cfg
+                .prose_extensions
+                .iter()
+                .any(|a| a.trim_start_matches('.').eq_ignore_ascii_case(&ext));
+            if !allowed {
+                bail!(
+                    "Cheshire context firewall blocked {f:?}: extension '.{ext}' is not in configured prose_extensions ({:?})",
+                    cfg.prose_extensions
+                );
+            }
         }
     }
     Ok(())
@@ -237,17 +266,17 @@ pub fn exec_edit_file(root: &Path, args: &Value) -> Result<String> {
     Ok(format!("Edited {rel} cleanly."))
 }
 
-pub fn exec_run_lint(root: &Path, args: &Value) -> Result<String> {
+pub fn exec_run_lint(root: &Path, args: &Value, base_cfg: &LintConfig) -> Result<String> {
     let rel = args
         .get("path")
         .and_then(Value::as_str)
         .context("missing 'path'")?;
-    let min_words = args
-        .get("min_words")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize);
+    let mut cfg = base_cfg.clone();
+    if let Some(n) = args.get("min_words").and_then(Value::as_u64) {
+        cfg.min_words = Some(n as usize);
+    }
     let path = resolve_safe_path(root, rel)?;
-    let report = lint::check_chapter(&path, min_words)?;
+    let report = lint::check_chapter_with_config(&path, &cfg)?;
     Ok(report.format_human())
 }
 

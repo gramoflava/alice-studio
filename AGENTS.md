@@ -89,3 +89,13 @@ follow the role file's checklist yourself while honoring the same input rules.
    `python3 studio/lint.py check "Books/<Book>/NN - <Title>.md"` to catch
    repetition, rhythm uniformity, watch-verb pileups, duplicate sentences, and
    meta-leakage that models miss in their own prose.
+8. **User customizations (`custom/`).** If a `custom/` folder exists at the
+   repo root, treat it as additive user overrides layered on top of `studio/`
+   (never edit `studio/` directly):
+   - Append `custom/craft.md` beneath `studio/craft.md`.
+   - Append `custom/crew/<role>.md` (and `cheshire.extra_focus` in
+     `custom/studio.toml`) beneath the corresponding `studio/crew/<role>.md`.
+   - Discover reusable user voices in `custom/voices/*.md` alongside
+     `studio/voices/`.
+   - Static lint thresholds in `custom/studio.toml` (`[lint]`) are picked up
+     automatically by both `alice-studio` and `studio/lint.py`.

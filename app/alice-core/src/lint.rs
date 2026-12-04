@@ -1,3 +1,4 @@
+use crate::custom::LintConfig;
 use anyhow::{bail, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,14 @@ fn split_sentences(text: &str) -> Vec<String> {
 }
 
 pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport> {
+    let mut cfg = LintConfig::default();
+    if min_words.is_some() {
+        cfg.min_words = min_words;
+    }
+    check_chapter_with_config(path, &cfg)
+}
+
+pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintReport> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("failed to read chapter {}", path.display()))?;
     let (title, body) = split_title_and_body(&text);
@@ -105,9 +114,14 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
     let mut fails = Vec::new();
     let mut warnings = Vec::new();
 
-    if let Some(min) = min_words {
+    if let Some(min) = cfg.min_words {
         if words < min {
             fails.push(format!("length {words} words < minimum {min}"));
+        }
+    }
+    if let Some(max) = cfg.max_words {
+        if words > max {
+            warnings.push(format!("length {words} words > configured max {max}"));
         }
     }
 
@@ -118,7 +132,7 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
         fails.push(format!("prose meta leakage near: {:?}", m.as_str().trim()));
     }
 
-    if title.len() >= 4 && norm(&body).contains(&norm(&title)) {
+    if cfg.check_title_echo && title.len() >= 4 && norm(&body).contains(&norm(&title)) {
         fails.push(format!("chapter title {:?} echoed verbatim inside prose", title));
     }
 
@@ -164,31 +178,38 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
     }
 
     let n_semi = body.matches(';').count();
-    if n_semi > 4 {
-        warnings.push(format!("{n_semi} semicolons (check for stiffness or overuse)"));
+    if n_semi > cfg.max_semicolons {
+        warnings.push(format!(
+            "{n_semi} semicolons (limit {}; check for stiffness or overuse)",
+            cfg.max_semicolons
+        ));
     }
 
     let n_dash = body.matches('—').count();
-    if n_dash > 6 {
-        warnings.push(format!("{n_dash} em dashes (use sparingly)"));
+    if n_dash > cfg.max_em_dashes {
+        warnings.push(format!(
+            "{n_dash} em dashes (limit {}; use sparingly)",
+            cfg.max_em_dashes
+        ));
     }
 
     let watch_re = Regex::new(r"(?i)\b(watch\w*|look\w*|glance\w*|gaze\w*|stare\w*|sees?|saw)\b")?;
     let watch_count = watch_re.find_iter(&body).count();
     let watch_per_k = (watch_count as f64) * 1000.0 / (words.max(1) as f64);
-    if watch_per_k > 6.0 {
+    if watch_per_k > cfg.max_watch_per_1k {
         warnings.push(format!(
-            "{watch_count} watch/look-family verbs ({watch_per_k:.1}/1k words; aim ≤6)"
+            "{watch_count} watch/look-family verbs ({watch_per_k:.1}/1k words; aim ≤{:.1})",
+            cfg.max_watch_per_1k
         ));
     }
 
     let still_re = Regex::new(r"(?i)\bstill\b")?;
     let still_count = still_re.find_iter(&body).count();
-    if still_count >= 8 {
+    if still_count >= cfg.max_still_count {
         warnings.push(format!("'still' used {still_count}x (hedges piling up)"));
     }
 
-    let stop: HashSet<&str> = [
+    let mut stop: HashSet<String> = [
         "about", "after", "again", "against", "before", "being", "between", "could", "every",
         "first", "found", "great", "herself", "himself", "itself", "little", "never", "nothing",
         "other", "right", "should", "since", "something", "still", "their", "there", "these",
@@ -196,7 +217,11 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
         "without", "would",
     ]
     .into_iter()
+    .map(String::from)
     .collect();
+    for extra in &cfg.extra_stop_words {
+        stop.insert(extra.trim().to_ascii_lowercase());
+    }
 
     let word_re = Regex::new(r"[a-z]{5,}")?;
     let lower = body.to_ascii_lowercase();
@@ -207,7 +232,10 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
             *counts.entry(w).or_insert(0) += 1;
         }
     }
-    let mut top: Vec<(&str, usize)> = counts.into_iter().filter(|(_, c)| *c >= 7).collect();
+    let mut top: Vec<(&str, usize)> = counts
+        .into_iter()
+        .filter(|(_, c)| *c >= cfg.min_repeat_count)
+        .collect();
     top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     top.truncate(10);
     if !top.is_empty() {
@@ -219,19 +247,31 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
         warnings.push(format!("heavy content-word repetition: {joined}"));
     }
 
+    for phrase in &cfg.banned_phrases {
+        let p = phrase.trim();
+        if !p.is_empty() && lower.contains(&p.to_ascii_lowercase()) {
+            warnings.push(format!("custom banned phrase matched: {:?}", p));
+        }
+    }
+
     let all_sents: Vec<String> = split_sentences(&body)
         .into_iter()
         .filter(|s| s.split_whitespace().count() > 2)
         .collect();
     let chains: Vec<&String> = all_sents
         .iter()
-        .filter(|s| s.split_whitespace().count() > 35 && s.matches(',').count() >= 4)
+        .filter(|s| {
+            s.split_whitespace().count() > cfg.max_chain_words
+                && s.matches(',').count() >= cfg.max_chain_commas
+        })
         .collect();
     if !chains.is_empty() {
         let preview: String = chains[0].chars().take(60).collect();
         warnings.push(format!(
-            "{} chain sentence(s) >35 words with 4+ commas (first: {:?})",
+            "{} chain sentence(s) >{} words with {}+ commas (first: {:?})",
             chains.len(),
+            cfg.max_chain_words,
+            cfg.max_chain_commas,
             preview
         ));
     }
@@ -249,7 +289,7 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
         let mean = lens.iter().sum::<f64>() / lens.len() as f64;
         let var = lens.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / lens.len() as f64;
         let sd = var.sqrt();
-        if mean > 0.0 && (sd / mean) < 0.30 {
+        if mean > 0.0 && (sd / mean) < cfg.min_rhythm_cv {
             warnings.push(format!(
                 "sentence lengths near-uniform (mean {mean:.1}, sd {sd:.1}) — vary rhythm"
             ));

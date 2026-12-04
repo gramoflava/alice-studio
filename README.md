@@ -56,7 +56,12 @@ alice-studio/
 │   └── voices/                # Optional reusable voice starting points
 ├── app/                       # Standalone Rust runner (Cargo workspace)
 │   ├── alice-core/            # Decoupled async engine (SSE, tools, crew firewall, sessions, compaction, lint)
-│   └── alice-cli/             # v1 streaming REPL (`alice-studio --setup`, live crew visibility)
+│   └── alice-cli/             # v1 streaming REPL (`alice-studio --setup`, `init-custom`, `doctor`)
+├── custom/                    # User-owned overrides (gitignored; never overwritten on update!)
+│   ├── studio.toml            # Schema-versioned static lint thresholds & Cheshire rules
+│   ├── craft.md               # Extra craft rules appended beneath studio/craft.md
+│   ├── crew/                  # Extra per-role instructions (e.g. cheshire.md, caterpillar.md)
+│   └── voices/                # Your own reusable custom voice packs (*.md)
 └── Books/                     # Ready-written and in-progress books
     └── <Book>/
         ├── Bible.md           # Premise, Voice, Characters, World Rules, Horizon
@@ -98,6 +103,38 @@ What the runner provides:
   `alice-studio compile "Books/<Book>"`.
 - **Native UI ready** — `alice-core` emits a clean async `EngineEvent` stream
   so a native desktop UI (e.g. Tauri v2) can plug directly into it later.
+
+## Customizing Alice (update-safe `custom/` folder)
+
+Never edit files inside `studio/` — put all personal voices, crew rules, and
+static linter thresholds in `custom/` (gitignored, so `git pull` never causes
+merge conflicts):
+
+```sh
+# Create starter templates in custom/ (safe to re-run; never overwrites existing files)
+./app/target/release/alice-studio init-custom
+
+# Verify custom/ schema compatibility and see guided upgrade hints after updating alice-studio
+./app/target/release/alice-studio doctor
+```
+
+What you can customize in `custom/`:
+- **`custom/studio.toml`** (`schema_version = 1`):
+  - `[lint]` — tune `min_words`, `max_words`, `max_em_dashes`, `max_semicolons`,
+    `max_watch_per_1k`, `min_repeat_count`, `check_title_echo`, `extra_stop_words`
+    (e.g. character names), and `banned_phrases`. Read by both `alice-studio`
+    and `studio/lint.py`.
+  - `[cheshire]` — configure `prose_extensions` (what counts as prose),
+    `extra_blocked_names`, and `extra_focus` (what Cheshire should look for).
+- **`custom/craft.md`** — appended beneath `studio/craft.md` for Alice.
+- **`custom/crew/cheshire.md`** (or `caterpillar.md`, `white-rabbit.md`) —
+  appended to that crew member's instructions.
+- **`custom/voices/*.md`** — reusable custom voice packs discovered alongside
+  `studio/voices/`.
+
+If a future `alice-studio` release changes keys or crew roles, unknown keys are
+ignored safely instead of crashing, and `alice-studio doctor` (or `/doctor` in
+chat) prints exact guidance on what to update.
 
 ## External harness tools
 

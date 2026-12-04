@@ -1,5 +1,8 @@
-use alice_core::lint;
-use alice_core::{Config, Engine, EngineEvent, LlmClient, Persona, PersonaConfig, PersonasConfig, Session};
+use alice_core::{custom, lint};
+use alice_core::{
+    Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig, PersonasConfig,
+    Session,
+};
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use inquire::{Confirm, CustomType, Password, Select, Text};
@@ -39,7 +42,11 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Run deterministic prose linter on a chapter file
+    /// Scaffold a user-owned `custom/` folder (voices, crew rules, lint thresholds)
+    InitCustom,
+    /// Check workspace, endpoint, and `custom/` schema compatibility (guided upgrades)
+    Doctor,
+    /// Run deterministic prose linter on a chapter file (respects custom/studio.toml)
     Lint {
         file: PathBuf,
         #[arg(long)]
@@ -60,7 +67,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     if let Some(cmd) = cli.cmd {
-        return run_subcommand(cmd);
+        return run_subcommand(cmd, cli.root).await;
     }
 
     if cli.setup {
@@ -210,10 +217,57 @@ fn spawn_event_printer(mut rx: mpsc::UnboundedReceiver<EngineEvent>) -> tokio::t
     })
 }
 
-fn run_subcommand(cmd: Cmd) -> Result<()> {
+async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
     match cmd {
+        Cmd::InitCustom => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let created = custom::init_custom(&workspace)?;
+            if created.is_empty() {
+                println!(
+                    "{} All starter files already exist in {}/custom/ (nothing overwritten).",
+                    "OK".green().bold(),
+                    workspace.display()
+                );
+            } else {
+                println!(
+                    "{} Created user customization folder at {}/custom/:",
+                    "OK".green().bold(),
+                    workspace.display()
+                );
+                for p in created {
+                    println!("  + {}", p.display());
+                }
+                println!(
+                    "\nEdit these files freely — `custom/` is gitignored and never overwritten by alice-studio updates.\n\
+                     Run {} anytime to verify compatibility.",
+                    "alice-studio doctor".cyan()
+                );
+            }
+            Ok(())
+        }
+        Cmd::Doctor => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            print_doctor_report(&workspace).await;
+            Ok(())
+        }
         Cmd::Lint { file, min_words } => {
-            let report = lint::check_chapter(&file, min_words)?;
+            let workspace = root_arg
+                .or_else(|| find_workspace_root(&std::env::current_dir().ok()?).ok());
+            let mut lint_cfg = workspace
+                .as_deref()
+                .and_then(|w| CustomLayer::load(w).ok())
+                .map(|c| c.toml.lint)
+                .unwrap_or_default();
+            if let Some(m) = min_words {
+                lint_cfg.min_words = Some(m);
+            }
+            let report = lint::check_chapter_with_config(&file, &lint_cfg)?;
             println!("{}", report.format_human());
             if !report.ok {
                 std::process::exit(1);
@@ -405,9 +459,31 @@ async fn run_repl(workspace: PathBuf, config: Config, session: Session) -> Resul
     );
     println!("  {} {}", "Workspace:".dimmed(), workspace.display());
     print_persona_summary(&engine.config);
+    if engine.custom.exists {
+        let issues = !engine.custom.unknown_keys.is_empty()
+            || engine.custom.toml.schema_version != alice_core::CURRENT_CUSTOM_SCHEMA;
+        if issues {
+            println!(
+                "  {} {}",
+                "⚠ Custom:".yellow().bold(),
+                "custom/ needs attention — run `alice-studio doctor` or `/doctor`.".yellow()
+            );
+        } else {
+            println!(
+                "  {} {}",
+                "Custom:".dimmed(),
+                format!(
+                    "loaded custom/ (schema v{}, {} custom voice(s))",
+                    engine.custom.toml.schema_version,
+                    engine.custom.custom_voices.len()
+                )
+                .green()
+            );
+        }
+    }
     println!(
         "  {}",
-        "Commands: /help  /status  /compact  /sessions  /resume <id>  /new  /quit".dimmed()
+        "Commands: /help  /status  /doctor  /compact  /sessions  /resume <id>  /new  /quit".dimmed()
     );
     println!("{}\n", "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━".dimmed());
 
@@ -469,12 +545,16 @@ async fn handle_slash_command(cmd: &str, engine: &mut Engine) -> Result<bool> {
         "/help" => {
             println!(
                 "  /status           Show session, token estimate, and assigned models\n\
+                 \x20 /doctor           Check custom/ overrides and schema compatibility\n\
                  \x20 /compact          Compact earlier chat turns now\n\
                  \x20 /sessions         List saved sessions\n\
                  \x20 /resume <id>      Switch to a saved session\n\
                  \x20 /new              Start a fresh session\n\
                  \x20 /quit             Exit Alice Studio"
             );
+        }
+        "/doctor" => {
+            print_doctor_report(&engine.workspace_root).await;
         }
         "/status" => {
             println!(
@@ -555,6 +635,55 @@ fn print_persona_summary(cfg: &Config) {
             format!("(temp {}, max {})", pc.temperature, pc.max_tokens).dimmed()
         );
     }
+}
+
+async fn print_doctor_report(workspace: &Path) {
+    println!("\n{}\n", "Alice Studio — Doctor".bold().cyan());
+    for c in custom::run_doctor(workspace) {
+        let badge = match c.level {
+            "OK" => "[OK]".green().bold().to_string(),
+            "WARN" => "[WARN]".yellow().bold().to_string(),
+            _ => "[ACTION]".red().bold().to_string(),
+        };
+        println!("  {badge} {}", c.title.bold());
+        println!("       {}", c.detail.dimmed());
+    }
+    match Config::load() {
+        Ok(Some(cfg)) => {
+            let client = LlmClient::new(&cfg.endpoint, &cfg.api_key);
+            match client.fetch_models().await {
+                Ok(m) => {
+                    println!("  {} {}", "[OK]".green().bold(), "Endpoint reachable".bold());
+                    println!(
+                        "       {} ({} models available)",
+                        cfg.endpoint.dimmed(),
+                        m.len()
+                    );
+                }
+                Err(e) => {
+                    println!("  {} {}", "[WARN]".yellow().bold(), "Endpoint unreachable".bold());
+                    println!("       {} ({e})", cfg.endpoint.dimmed());
+                }
+            }
+        }
+        Ok(None) => {
+            println!(
+                "  {} {}",
+                "[ACTION]".red().bold(),
+                "No endpoint configured yet".bold()
+            );
+            println!("       {}", "Run `alice-studio --setup`.".dimmed());
+        }
+        Err(e) => {
+            println!(
+                "  {} {}",
+                "[ACTION]".red().bold(),
+                "Config parse error".bold()
+            );
+            println!("       {e}");
+        }
+    }
+    println!();
 }
 
 fn find_workspace_root(start: &Path) -> Result<PathBuf> {
