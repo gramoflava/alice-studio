@@ -4,10 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::llm::LlmClient;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Persona {
     Alice,
+    Writer,
     Cheshire,
     Caterpillar,
     WhiteRabbit,
@@ -15,9 +18,19 @@ pub enum Persona {
 }
 
 impl Persona {
+    pub const ALL: [Persona; 6] = [
+        Persona::Alice,
+        Persona::Writer,
+        Persona::Cheshire,
+        Persona::Caterpillar,
+        Persona::WhiteRabbit,
+        Persona::Seven,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Persona::Alice => "alice",
+            Persona::Writer => "writer",
             Persona::Cheshire => "cheshire",
             Persona::Caterpillar => "caterpillar",
             Persona::WhiteRabbit => "white-rabbit",
@@ -28,6 +41,7 @@ impl Persona {
     pub fn display_name(&self) -> &'static str {
         match self {
             Persona::Alice => "Alice",
+            Persona::Writer => "Writer",
             Persona::Cheshire => "Cheshire",
             Persona::Caterpillar => "Caterpillar",
             Persona::WhiteRabbit => "White Rabbit",
@@ -35,9 +49,43 @@ impl Persona {
         }
     }
 
+    pub fn role_label(&self) -> &'static str {
+        match self {
+            Persona::Alice => "director & studio lead",
+            Persona::Writer => "prose novelist",
+            Persona::Cheshire => "cold-reader",
+            Persona::Caterpillar => "continuity",
+            Persona::WhiteRabbit => "fact scout",
+            Persona::Seven => "image prompts",
+        }
+    }
+
+    pub fn default_temperature(&self) -> f32 {
+        match self {
+            Persona::Alice => 0.65,
+            Persona::Writer => 0.85,
+            Persona::Cheshire => 0.35,
+            Persona::Caterpillar => 0.15,
+            Persona::WhiteRabbit => 0.2,
+            Persona::Seven => 0.65,
+        }
+    }
+
+    pub fn default_max_tokens(&self) -> u32 {
+        match self {
+            Persona::Alice => 8192,
+            Persona::Writer => 8192,
+            Persona::Cheshire => 2048,
+            Persona::Caterpillar => 3072,
+            Persona::WhiteRabbit => 1536,
+            Persona::Seven => 1536,
+        }
+    }
+
     pub fn from_role(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "alice" => Some(Persona::Alice),
+            "alice" | "director" => Some(Persona::Alice),
+            "writer" | "novelist" | "ghostwriter" | "scribe" => Some(Persona::Writer),
             "cheshire" => Some(Persona::Cheshire),
             "caterpillar" => Some(Persona::Caterpillar),
             "white-rabbit" | "white_rabbit" | "whiterabbit" => Some(Persona::WhiteRabbit),
@@ -48,15 +96,41 @@ impl Persona {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayConfig {
+    pub name: String,
+    pub endpoint: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+impl GatewayConfig {
+    pub fn normalized_endpoint(&self) -> String {
+        self.endpoint.trim().trim_end_matches('/').to_string()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonaConfig {
+    #[serde(default)]
+    pub gateway: String,
     pub model: String,
-    pub temperature: f32,
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    #[serde(default)]
+    pub context_window: Option<usize>,
+    #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+}
+
+fn default_max_tokens() -> u32 {
+    4096
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonasConfig {
     pub alice: PersonaConfig,
+    #[serde(default)]
+    pub writer: Option<PersonaConfig>,
     pub cheshire: PersonaConfig,
     pub caterpillar: PersonaConfig,
     #[serde(rename = "white-rabbit")]
@@ -82,9 +156,13 @@ pub fn is_sample_book(name: &str) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// Legacy single-endpoint fields kept for backward-compat migration on load.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub endpoint: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key: String,
+    #[serde(default)]
+    pub gateways: Vec<GatewayConfig>,
     #[serde(default = "default_context_window")]
     pub context_window: usize,
     #[serde(default = "default_compact_ratio")]
@@ -119,6 +197,39 @@ impl Config {
         Ok(dirs.data_local_dir().join("sessions"))
     }
 
+    pub fn normalize(&mut self) {
+        if self.gateways.is_empty() && !self.endpoint.trim().is_empty() {
+            self.gateways.push(GatewayConfig {
+                name: "local".to_string(),
+                endpoint: self.endpoint.trim().trim_end_matches('/').to_string(),
+                api_key: self.api_key.clone(),
+            });
+        }
+        for g in &mut self.gateways {
+            g.name = g.name.trim().to_string();
+            g.endpoint = g.normalized_endpoint();
+        }
+        self.gateways
+            .retain(|g| !g.name.is_empty() && !g.endpoint.is_empty());
+
+        let default_gw = self.default_gateway_name();
+        let fill_gw = |p: &mut PersonaConfig| {
+            if p.gateway.trim().is_empty() {
+                p.gateway = default_gw.clone();
+            }
+        };
+        fill_gw(&mut self.personas.alice);
+        if let Some(w) = &mut self.personas.writer {
+            fill_gw(w);
+        }
+        fill_gw(&mut self.personas.cheshire);
+        fill_gw(&mut self.personas.caterpillar);
+        fill_gw(&mut self.personas.white_rabbit);
+        if let Some(s) = &mut self.personas.seven {
+            fill_gw(s);
+        }
+    }
+
     pub fn load() -> Result<Option<Self>> {
         let path = Self::config_path()?;
         if !path.exists() {
@@ -126,24 +237,65 @@ impl Config {
         }
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("failed to read config at {}", path.display()))?;
-        let cfg: Config = toml::from_str(&raw)
+        let mut cfg: Config = toml::from_str(&raw)
             .with_context(|| format!("failed to parse config at {}", path.display()))?;
+        cfg.normalize();
         Ok(Some(cfg))
     }
 
     pub fn save(&self) -> Result<PathBuf> {
+        let mut to_save = self.clone();
+        to_save.normalize();
+        if !to_save.gateways.is_empty() {
+            to_save.endpoint.clear();
+            to_save.api_key.clear();
+        }
         let path = Self::config_path()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let serialized = toml::to_string_pretty(self)?;
+        let serialized = toml::to_string_pretty(&to_save)?;
         fs::write(&path, serialized)?;
         Ok(path)
+    }
+
+    pub fn default_gateway_name(&self) -> String {
+        self.gateways
+            .first()
+            .map(|g| g.name.clone())
+            .unwrap_or_else(|| "local".to_string())
+    }
+
+    pub fn find_gateway(&self, name: &str) -> Option<&GatewayConfig> {
+        let target = name.trim();
+        if target.is_empty() {
+            return self.gateways.first();
+        }
+        self.gateways
+            .iter()
+            .find(|g| g.name.eq_ignore_ascii_case(target))
+            .or_else(|| self.gateways.first())
+    }
+
+    pub fn resolve_gateway(&self, name: &str) -> GatewayConfig {
+        if let Some(g) = self.find_gateway(name) {
+            return g.clone();
+        }
+        GatewayConfig {
+            name: "local".to_string(),
+            endpoint: self.endpoint.trim().trim_end_matches('/').to_string(),
+            api_key: self.api_key.clone(),
+        }
     }
 
     pub fn persona(&self, p: Persona) -> &PersonaConfig {
         match p {
             Persona::Alice => &self.personas.alice,
+            Persona::Writer => self
+                .personas
+                .writer
+                .as_ref()
+                .unwrap_or(&self.personas.alice),
             Persona::Cheshire => &self.personas.cheshire,
             Persona::Caterpillar => &self.personas.caterpillar,
             Persona::WhiteRabbit => &self.personas.white_rabbit,
@@ -155,7 +307,122 @@ impl Config {
         }
     }
 
+    pub fn gateway_for(&self, p: Persona) -> GatewayConfig {
+        let pcfg = self.persona(p);
+        self.resolve_gateway(&pcfg.gateway)
+    }
+
+    pub fn client_for(&self, p: Persona) -> LlmClient {
+        let gw = self.gateway_for(p);
+        LlmClient::new(gw.normalized_endpoint(), gw.api_key)
+    }
+
+    pub fn effective_temperature(&self, p: Persona) -> f32 {
+        self.persona(p)
+            .temperature
+            .unwrap_or_else(|| p.default_temperature())
+    }
+
+    pub fn effective_context_window(&self, p: Persona) -> usize {
+        self.persona(p)
+            .context_window
+            .filter(|&n| n > 0)
+            .unwrap_or(self.context_window)
+    }
+
     pub fn normalized_endpoint(&self) -> String {
-        self.endpoint.trim_end_matches('/').to_string()
+        self.resolve_gateway("").normalized_endpoint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_single_endpoint_config() {
+        let raw = r#"
+endpoint = "http://127.0.0.1:1114/v1/"
+api_key = "secret"
+context_window = 64000
+show_samples = true
+
+[personas.alice]
+model = "qwen3.8-flash-next"
+temperature = 0.7
+max_tokens = 8192
+
+[personas.cheshire]
+model = "inkling-2-mini"
+temperature = 0.35
+max_tokens = 2048
+
+[personas.caterpillar]
+model = "inkling-2-mini"
+temperature = 0.1
+max_tokens = 3072
+
+[personas.white-rabbit]
+model = "gemma-4-26b-a4b"
+temperature = 0.2
+max_tokens = 1536
+"#;
+        let mut cfg: Config = toml::from_str(raw).unwrap();
+        cfg.normalize();
+        assert_eq!(cfg.gateways.len(), 1);
+        assert_eq!(cfg.gateways[0].name, "local");
+        assert_eq!(cfg.gateways[0].endpoint, "http://127.0.0.1:1114/v1");
+        assert_eq!(cfg.gateways[0].api_key, "secret");
+        assert_eq!(cfg.persona(Persona::Writer).model, "qwen3.8-flash-next");
+        assert_eq!(cfg.gateway_for(Persona::Alice).name, "local");
+        assert_eq!(cfg.effective_context_window(Persona::Alice), 64_000);
+    }
+
+    #[test]
+    fn resolves_multi_gateway_and_persona_overrides() {
+        let raw = r#"
+context_window = 64000
+
+[[gateways]]
+name = "local"
+endpoint = "http://127.0.0.1:1114/v1"
+api_key = ""
+
+[[gateways]]
+name = "openrouter"
+endpoint = "https://openrouter.ai/api/v1"
+api_key = "sk-or-test"
+
+[personas.alice]
+gateway = "local"
+model = "qwen3.8-flash-next"
+context_window = 32000
+
+[personas.writer]
+gateway = "openrouter"
+model = "thedrummer/cydonia-24b"
+temperature = 0.95
+
+[personas.cheshire]
+gateway = "local"
+model = "inkling-2-mini"
+
+[personas.caterpillar]
+gateway = "local"
+model = "inkling-2-mini"
+
+[personas.white-rabbit]
+gateway = "openrouter"
+model = "perplexity/sonar"
+"#;
+        let mut cfg: Config = toml::from_str(raw).unwrap();
+        cfg.normalize();
+        assert_eq!(cfg.gateway_for(Persona::Alice).name, "local");
+        assert_eq!(cfg.gateway_for(Persona::Writer).name, "openrouter");
+        assert_eq!(cfg.gateway_for(Persona::Writer).api_key, "sk-or-test");
+        assert_eq!(cfg.effective_context_window(Persona::Alice), 32_000);
+        assert_eq!(cfg.effective_context_window(Persona::Writer), 64_000);
+        assert!((cfg.effective_temperature(Persona::Writer) - 0.95).abs() < 1e-5);
+        assert!((cfg.effective_temperature(Persona::Alice) - 0.65).abs() < 1e-5);
     }
 }

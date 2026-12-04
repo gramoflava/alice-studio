@@ -1,6 +1,6 @@
 use alice_core::{
-    custom, epub, lint, ops, Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona,
-    PersonaConfig, PersonasConfig, Session,
+    custom, epub, lint, ops, Config, CustomLayer, Engine, EngineEvent, GatewayConfig, LlmClient,
+    Persona, PersonaConfig, PersonasConfig, Session,
 };
 use anyhow::Result;
 use axum::{
@@ -212,25 +212,43 @@ struct VoicePromoteInput {
 
 #[derive(Deserialize)]
 struct ModelsFetchInput {
+    #[serde(default)]
+    gateway_name: String,
     endpoint: String,
     #[serde(default)]
     api_key: String,
 }
 
 #[derive(Deserialize)]
-struct SaveConfigInput {
+struct GatewayInput {
+    name: String,
     endpoint: String,
     #[serde(default)]
     api_key: String,
-    context_window: usize,
+}
+
+#[derive(Deserialize)]
+struct PersonaInput {
+    #[serde(default)]
+    gateway: String,
+    model: String,
+    #[serde(default)]
+    context_window: Option<usize>,
+    #[serde(default)]
+    temperature: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct SaveConfigInput {
+    gateways: Vec<GatewayInput>,
     #[serde(default = "default_true")]
     show_samples: bool,
-    alice_model: String,
-    cheshire_model: String,
-    caterpillar_model: String,
-    white_rabbit_model: String,
-    #[serde(default, alias = "painter_model")]
-    seven_model: String,
+    alice: PersonaInput,
+    writer: PersonaInput,
+    cheshire: PersonaInput,
+    caterpillar: PersonaInput,
+    white_rabbit: PersonaInput,
+    seven: PersonaInput,
 }
 
 fn default_true() -> bool {
@@ -238,17 +256,33 @@ fn default_true() -> bool {
 }
 
 #[derive(Serialize)]
-struct ConfigView {
-    configured: bool,
+struct GatewayView {
+    name: String,
     endpoint: String,
     has_api_key: bool,
+}
+
+#[derive(Serialize)]
+struct PersonaView {
+    id: String,
+    name: String,
+    role: String,
+    gateway: String,
+    model: String,
+    context_window: Option<usize>,
+    temperature: Option<f32>,
+    default_temperature: f32,
+}
+
+#[derive(Serialize)]
+struct ConfigView {
+    configured: bool,
+    gateways: Vec<GatewayView>,
+    personas: Vec<PersonaView>,
     context_window: usize,
     show_samples: bool,
     alice_model: String,
-    cheshire_model: String,
-    caterpillar_model: String,
-    white_rabbit_model: String,
-    seven_model: String,
+    writer_model: String,
     custom_exists: bool,
     custom_voices: usize,
     session_id: Option<String>,
@@ -588,45 +622,100 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
         .unwrap_or(0);
 
     match Config::load().ok().flatten() {
-        Some(cfg) => Json(ConfigView {
-            configured: true,
-            endpoint: cfg.endpoint.clone(),
-            has_api_key: !cfg.api_key.is_empty(),
-            context_window: cfg.context_window,
-            show_samples: cfg.show_samples,
-            alice_model: cfg.persona(Persona::Alice).model.clone(),
-            cheshire_model: cfg.persona(Persona::Cheshire).model.clone(),
-            caterpillar_model: cfg.persona(Persona::Caterpillar).model.clone(),
-            white_rabbit_model: cfg.persona(Persona::WhiteRabbit).model.clone(),
-            seven_model: cfg.persona(Persona::Seven).model.clone(),
-            custom_exists: custom.exists,
-            custom_voices: custom.custom_voices.len(),
-            session_id,
-            est_tokens,
-        }),
-        None => Json(ConfigView {
-            configured: false,
-            endpoint: "http://127.0.0.1:1114/v1".into(),
-            has_api_key: false,
-            context_window: 64_000,
-            show_samples: true,
-            alice_model: String::new(),
-            cheshire_model: String::new(),
-            caterpillar_model: String::new(),
-            white_rabbit_model: String::new(),
-            seven_model: String::new(),
-            custom_exists: custom.exists,
-            custom_voices: custom.custom_voices.len(),
-            session_id,
-            est_tokens,
-        }),
+        Some(cfg) => {
+            let gateways = cfg
+                .gateways
+                .iter()
+                .map(|g| GatewayView {
+                    name: g.name.clone(),
+                    endpoint: g.endpoint.clone(),
+                    has_api_key: !g.api_key.is_empty(),
+                })
+                .collect();
+            let personas = Persona::ALL
+                .iter()
+                .map(|&p| {
+                    let pc = cfg.persona(p);
+                    PersonaView {
+                        id: p.as_str().to_string(),
+                        name: p.display_name().to_string(),
+                        role: p.role_label().to_string(),
+                        gateway: if pc.gateway.is_empty() {
+                            cfg.default_gateway_name()
+                        } else {
+                            pc.gateway.clone()
+                        },
+                        model: pc.model.clone(),
+                        context_window: pc.context_window,
+                        temperature: pc.temperature,
+                        default_temperature: p.default_temperature(),
+                    }
+                })
+                .collect();
+            Json(ConfigView {
+                configured: true,
+                gateways,
+                personas,
+                context_window: cfg.effective_context_window(Persona::Alice),
+                show_samples: cfg.show_samples,
+                alice_model: cfg.persona(Persona::Alice).model.clone(),
+                writer_model: cfg.persona(Persona::Writer).model.clone(),
+                custom_exists: custom.exists,
+                custom_voices: custom.custom_voices.len(),
+                session_id,
+                est_tokens,
+            })
+        }
+        None => {
+            let personas = Persona::ALL
+                .iter()
+                .map(|&p| PersonaView {
+                    id: p.as_str().to_string(),
+                    name: p.display_name().to_string(),
+                    role: p.role_label().to_string(),
+                    gateway: "local".into(),
+                    model: String::new(),
+                    context_window: None,
+                    temperature: None,
+                    default_temperature: p.default_temperature(),
+                })
+                .collect();
+            Json(ConfigView {
+                configured: false,
+                gateways: vec![GatewayView {
+                    name: "local".into(),
+                    endpoint: "http://127.0.0.1:1114/v1".into(),
+                    has_api_key: false,
+                }],
+                personas,
+                context_window: 64_000,
+                show_samples: true,
+                alice_model: String::new(),
+                writer_model: String::new(),
+                custom_exists: custom.exists,
+                custom_voices: custom.custom_voices.len(),
+                session_id,
+                est_tokens,
+            })
+        }
     }
 }
 
 async fn api_fetch_models(
     Json(input): Json<ModelsFetchInput>,
 ) -> Result<Json<Vec<String>>, (StatusCode, String)> {
-    let client = LlmClient::new(&input.endpoint, &input.api_key);
+    let api_key = if !input.api_key.trim().is_empty() {
+        input.api_key
+    } else if !input.gateway_name.trim().is_empty() {
+        Config::load()
+            .ok()
+            .flatten()
+            .and_then(|c| c.find_gateway(&input.gateway_name).map(|g| g.api_key.clone()))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let client = LlmClient::new(&input.endpoint, &api_key);
     client
         .fetch_models()
         .await
@@ -638,53 +727,76 @@ async fn api_save_config(
     State(state): State<Arc<AppState>>,
     Json(input): Json<SaveConfigInput>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let existing_key = Config::load()
-        .ok()
-        .flatten()
-        .map(|c| c.api_key)
-        .unwrap_or_default();
-    let api_key = if input.api_key.is_empty() {
-        existing_key
-    } else {
-        input.api_key
+    let existing = Config::load().ok().flatten();
+    let mut gateways: Vec<GatewayConfig> = Vec::new();
+    for g in input.gateways {
+        let name = g.name.trim().to_string();
+        let endpoint = g.endpoint.trim().trim_end_matches('/').to_string();
+        if name.is_empty() || endpoint.is_empty() {
+            continue;
+        }
+        let api_key = if !g.api_key.is_empty() {
+            g.api_key
+        } else {
+            existing
+                .as_ref()
+                .and_then(|c| c.find_gateway(&name))
+                .map(|old| old.api_key.clone())
+                .unwrap_or_default()
+        };
+        gateways.push(GatewayConfig {
+            name,
+            endpoint,
+            api_key,
+        });
+    }
+    if gateways.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "At least one gateway with a name and endpoint URL is required.".into(),
+        ));
+    }
+
+    let default_gw = gateways[0].name.clone();
+    let to_pcfg = |p: Persona, inp: PersonaInput, fallback_model: &str| PersonaConfig {
+        gateway: if inp.gateway.trim().is_empty() {
+            default_gw.clone()
+        } else {
+            inp.gateway.trim().to_string()
+        },
+        model: if inp.model.trim().is_empty() {
+            fallback_model.to_string()
+        } else {
+            inp.model.trim().to_string()
+        },
+        temperature: inp.temperature,
+        context_window: inp.context_window.filter(|&n| n > 0),
+        max_tokens: p.default_max_tokens(),
     };
-    let seven_model = if input.seven_model.trim().is_empty() {
-        input.alice_model.clone()
-    } else {
-        input.seven_model
-    };
+
+    let alice_model = input.alice.model.trim().to_string();
+    let alice = to_pcfg(Persona::Alice, input.alice, &alice_model);
+    let fallback = alice.model.clone();
+    let writer = to_pcfg(Persona::Writer, input.writer, &fallback);
+    let cheshire = to_pcfg(Persona::Cheshire, input.cheshire, &fallback);
+    let caterpillar = to_pcfg(Persona::Caterpillar, input.caterpillar, &fallback);
+    let white_rabbit = to_pcfg(Persona::WhiteRabbit, input.white_rabbit, &fallback);
+    let seven = to_pcfg(Persona::Seven, input.seven, &fallback);
+
     let cfg = Config {
-        endpoint: input.endpoint.trim_end_matches('/').to_string(),
-        api_key,
-        context_window: input.context_window.max(4096),
+        endpoint: String::new(),
+        api_key: String::new(),
+        gateways,
+        context_window: existing.as_ref().map(|c| c.context_window).unwrap_or(64_000),
         compact_ratio: 0.65,
         show_samples: input.show_samples,
         personas: PersonasConfig {
-            alice: PersonaConfig {
-                model: input.alice_model,
-                temperature: 0.75,
-                max_tokens: 8192,
-            },
-            cheshire: PersonaConfig {
-                model: input.cheshire_model,
-                temperature: 0.4,
-                max_tokens: 3072,
-            },
-            caterpillar: PersonaConfig {
-                model: input.caterpillar_model,
-                temperature: 0.1,
-                max_tokens: 3072,
-            },
-            white_rabbit: PersonaConfig {
-                model: input.white_rabbit_model,
-                temperature: 0.2,
-                max_tokens: 2048,
-            },
-            seven: Some(PersonaConfig {
-                model: seven_model,
-                temperature: 0.7,
-                max_tokens: 1536,
-            }),
+            alice,
+            writer: Some(writer),
+            cheshire,
+            caterpillar,
+            white_rabbit,
+            seven: Some(seven),
         },
     };
     cfg.save()

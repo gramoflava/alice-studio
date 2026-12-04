@@ -13,7 +13,12 @@ the book's living memory so Chapter `N+1` starts clean.
      (if `N > 1`).
    - If any new characters or world rules were invented during workshopping,
      add them to `Books/<Book>/Bible.md` now.
-2. **Draft the complete chapter to `Books/<Book>/NN - <Title>.md`:**
+2. **Draft the complete chapter via **Writer** (`call_crew` with `role: "writer"`), then save to `Books/<Book>/NN - <Title>.md`:**
+   - Pass `Books/<Book>/Bible.md`, `Books/<Book>/State.md`, any active voice file
+     (`Books/<Book>/voices/<slug>.md`), and (if `N > 1`) the previous chapter
+     tail, plus a clear beat sheet & target length in `instruction`.
+   - Save Writer's returned prose directly to `Books/<Book>/NN - <Title>.md`
+     with `write_file`.
    - Plain prose only: `# <Title>` on line 1, then the story. No beat labels,
      no notes, no word counts, no meta commentary.
    - Cover every agreed beat in causal order, opening at the agreed hinge and

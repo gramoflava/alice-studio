@@ -59,7 +59,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(workspace_root: PathBuf, config: Config, session: Session) -> Result<Self> {
-        let client = LlmClient::new(&config.endpoint, &config.api_key);
+        let client = config.client_for(Persona::Alice);
         let custom = CustomLayer::load(&workspace_root)?;
         let system_prompt = build_alice_system_prompt(&workspace_root, &custom)?;
         Ok(Self {
@@ -84,12 +84,14 @@ impl Engine {
         self.session.push(Message::user(user_text))?;
 
         // Auto-compact if approaching context budget
-        let threshold = (self.config.context_window as f32 * self.config.compact_ratio) as usize;
+        let ctx_win = self.config.effective_context_window(Persona::Alice);
+        let threshold = (ctx_win as f32 * self.config.compact_ratio) as usize;
         if self.estimated_total_tokens() > threshold && self.session.messages.len() > 6 {
             self.compact_now(tx.clone()).await?;
         }
 
         let alice_cfg = self.config.persona(Persona::Alice).clone();
+        let alice_temp = self.config.effective_temperature(Persona::Alice);
         let tool_defs = tools::alice_tool_definitions();
         let mut final_reply = String::new();
         let mut last_write_path: Option<String> = None;
@@ -109,7 +111,7 @@ impl Engine {
                 model: alice_cfg.model.clone(),
                 messages: wire_messages,
                 tools: tool_defs.clone(),
-                temperature: alice_cfg.temperature,
+                temperature: alice_temp,
                 max_tokens: alice_cfg.max_tokens,
             };
 
@@ -272,6 +274,18 @@ impl Engine {
                 "\n\n---\n\n## User Custom Instructions\n\n{extra}\n"
             ));
         }
+        if persona == Persona::Writer {
+            let craft = fs::read_to_string(self.workspace_root.join("studio").join("craft.md"))
+                .unwrap_or_default();
+            if !craft.trim().is_empty() {
+                role_prompt.push_str(&format!("\n\n---\n\n{craft}\n"));
+            }
+            if let Some(extra) = &self.custom.craft_extra {
+                role_prompt.push_str(&format!(
+                    "\n\n---\n\n## User Custom Craft Rules (from custom/craft.md)\n\n{extra}\n"
+                ));
+            }
+        }
 
         let mut user_payload = String::new();
         user_payload.push_str(instruction);
@@ -298,15 +312,16 @@ impl Engine {
             detail,
         });
 
+        let crew_client = self.config.client_for(persona);
         let req = ChatRequest {
             model: pcfg.model.clone(),
             messages: vec![Message::system(role_prompt), Message::user(user_payload)],
             tools: Vec::new(),
-            temperature: pcfg.temperature,
+            temperature: self.config.effective_temperature(persona),
             max_tokens: pcfg.max_tokens,
         };
 
-        match self.client.chat_once(&req).await {
+        match crew_client.chat_once(&req).await {
             Ok(resp) => {
                 let preview = first_line_preview(&resp.content, 110);
                 let _ = tx.send(EngineEvent::CrewDone {
@@ -383,8 +398,8 @@ impl Engine {
             max_tokens: 800,
         };
 
-        let summary = self
-            .client
+        let cat_client = self.config.client_for(Persona::Caterpillar);
+        let summary = cat_client
             .chat_once(&req)
             .await
             .map(|r| r.content)

@@ -1,7 +1,7 @@
 use alice_core::{custom, epub, lint, ops};
 use alice_core::{
-    Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig, PersonasConfig,
-    Session,
+    Config, CustomLayer, Engine, EngineEvent, GatewayConfig, LlmClient, Persona, PersonaConfig,
+    PersonasConfig, Session,
 };
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
@@ -133,6 +133,20 @@ enum Cmd {
         #[arg(long)]
         file: Option<PathBuf>,
         /// Optional output path (overwrites --file if omitted and --file was given, else stdout)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Run a specialist crew persona directly (writer, cheshire, caterpillar, white-rabbit, seven)
+    Crew {
+        /// Crew role: writer | cheshire | caterpillar | white-rabbit | seven
+        role: String,
+        /// Task, beat sheet, or question for the crew persona
+        #[arg(long)]
+        instruction: String,
+        /// Relative workspace file paths to attach (repeat --file for multiple)
+        #[arg(short = 'f', long = "file")]
+        files: Vec<String>,
+        /// Optional output file path (prints to stdout if omitted)
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -510,6 +524,35 @@ async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Crew {
+            role,
+            instruction,
+            files,
+            out,
+        } => {
+            let Some(persona) = Persona::from_role(&role) else {
+                bail!("Unknown crew role {role:?}. Expected: writer, cheshire, caterpillar, white-rabbit, seven");
+            };
+            let ws = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let cfg = Config::load()?
+                .ok_or_else(|| anyhow::anyhow!("No config yet. Run `alice-studio --setup` first."))?;
+            let result = ops::run_crew(&ws, &cfg, persona, &instruction, &files).await?;
+            if let Some(p) = out {
+                if let Some(parent) = p.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(&p, &result)?;
+                println!("{} output saved to {}", persona.display_name(), p.display());
+            } else {
+                println!("{result}");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -517,111 +560,151 @@ async fn run_setup() -> Result<Config> {
     println!("\n{}\n", "Alice Studio — Setup".bold().cyan());
     let existing = Config::load().ok().flatten();
 
-    let default_endpoint = existing
+    let default_gw = existing
         .as_ref()
-        .map(|c| c.endpoint.clone())
-        .unwrap_or_else(|| "http://127.0.0.1:1114/v1".to_string());
+        .and_then(|c| c.gateways.first().cloned())
+        .unwrap_or_else(|| GatewayConfig {
+            name: "local".to_string(),
+            endpoint: "http://127.0.0.1:1114/v1".to_string(),
+            api_key: String::new(),
+        });
 
-    let endpoint = Text::new("OpenAI-compatible endpoint URL:")
-        .with_default(&default_endpoint)
-        .prompt()?;
+    let mut gateways: Vec<GatewayConfig> = Vec::new();
+    let mut cached_models: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
 
-    let api_key = Password::new("API key (leave blank if local server needs none):")
+    loop {
+        let idx = gateways.len();
+        let def_name = if idx == 0 {
+            default_gw.name.clone()
+        } else {
+            format!("gateway-{}", idx + 1)
+        };
+        let def_url = if idx == 0 {
+            default_gw.endpoint.clone()
+        } else {
+            "https://openrouter.ai/api/v1".to_string()
+        };
+
+        let gw_name = Text::new("Gateway name (e.g. local, openrouter, openai):")
+            .with_default(&def_name)
+            .prompt()?;
+        let endpoint = Text::new(&format!("Endpoint URL for '{gw_name}':"))
+            .with_default(&def_url)
+            .prompt()?;
+        let raw_key = Password::new(&format!(
+            "API key for '{gw_name}' (leave blank if unchanged / local):"
+        ))
         .without_confirmation()
         .prompt()
         .unwrap_or_default();
 
-    let api_key = if api_key.is_empty() {
-        existing.as_ref().map(|c| c.api_key.clone()).unwrap_or_default()
-    } else {
-        api_key
-    };
+        let api_key = if raw_key.is_empty() {
+            existing
+                .as_ref()
+                .and_then(|c| c.find_gateway(&gw_name))
+                .map(|g| g.api_key.clone())
+                .unwrap_or_default()
+        } else {
+            raw_key
+        };
 
-    print!("Fetching available models from {} ... ", endpoint.trim_end_matches('/'));
-    io::stdout().flush()?;
+        let gw = GatewayConfig {
+            name: gw_name.trim().to_string(),
+            endpoint: endpoint.trim().trim_end_matches('/').to_string(),
+            api_key,
+        };
 
-    let client = LlmClient::new(&endpoint, &api_key);
-    let models = match client.fetch_models().await {
-        Ok(m) if !m.is_empty() => {
-            println!("{} ({} found)", "OK".green(), m.len());
-            m
-        }
-        Ok(_) => {
-            println!("{}", "no models listed; you can enter model IDs manually.".yellow());
-            Vec::new()
-        }
-        Err(e) => {
-            println!("{} ({e})", "failed".red());
-            let proceed = Confirm::new("Continue and type model IDs manually?")
-                .with_default(true)
-                .prompt()?;
-            if !proceed {
-                bail!("Setup cancelled.");
+        print!("Fetching models from '{}' ({}) ... ", gw.name, gw.endpoint);
+        io::stdout().flush()?;
+        let client = LlmClient::new(&gw.endpoint, &gw.api_key);
+        let models = match client.fetch_models().await {
+            Ok(m) if !m.is_empty() => {
+                println!("{} ({} found)", "OK".green(), m.len());
+                m
             }
-            Vec::new()
-        }
-    };
+            Ok(_) => {
+                println!("{}", "no models listed; manual entry enabled.".yellow());
+                Vec::new()
+            }
+            Err(e) => {
+                println!("{} ({e})", "failed".red());
+                Vec::new()
+            }
+        };
+        cached_models.insert(gw.name.clone(), models);
+        gateways.push(gw);
 
-    let pick_model = |label: &str, default_val: Option<&str>| -> Result<String> {
-        if !models.is_empty() {
+        let add_more = Confirm::new("Add another API gateway?")
+            .with_default(false)
+            .prompt()?;
+        if !add_more {
+            break;
+        }
+    }
+
+    let gw_names: Vec<String> = gateways.iter().map(|g| g.name.clone()).collect();
+
+    let pick_persona = |p: Persona, fallback_model: Option<&str>| -> Result<PersonaConfig> {
+        let prev = existing.as_ref().map(|c| c.persona(p));
+        let gw = if gw_names.len() == 1 {
+            gw_names[0].clone()
+        } else {
+            let gw_label = format!("Gateway for {} ({}):", p.display_name(), p.role_label());
+            let mut sel = Select::new(&gw_label, gw_names.clone());
+            if let Some(pr) = prev {
+                if let Some(i) = gw_names.iter().position(|n| n.eq_ignore_ascii_case(&pr.gateway)) {
+                    sel = sel.with_starting_cursor(i);
+                }
+            }
+            sel.prompt()?
+        };
+
+        let models = cached_models.get(&gw).cloned().unwrap_or_default();
+        let def_model = prev.map(|pr| pr.model.as_str()).or(fallback_model);
+        let label = format!("Model for {} ({}):", p.display_name(), p.role_label());
+        let model = if !models.is_empty() {
             let mut choices = models.clone();
             choices.push("[Enter custom model ID]".into());
-            let mut sel = Select::new(label, choices);
-            if let Some(d) = default_val {
+            let mut sel = Select::new(&label, choices);
+            if let Some(d) = def_model {
                 if let Some(idx) = models.iter().position(|m| m == d) {
                     sel = sel.with_starting_cursor(idx);
                 }
             }
             let picked = sel.prompt()?;
             if picked == "[Enter custom model ID]" {
-                Ok(Text::new("Model ID:").prompt()?)
+                Text::new("Model ID:").prompt()?
             } else {
-                Ok(picked)
+                picked
             }
         } else {
-            let mut t = Text::new(label);
-            if let Some(d) = default_val {
+            let mut t = Text::new(&label);
+            if let Some(d) = def_model {
                 t = t.with_default(d);
             }
-            Ok(t.prompt()?)
-        }
+            t.prompt()?
+        };
+
+        Ok(PersonaConfig {
+            gateway: gw,
+            model,
+            temperature: prev.and_then(|pr| pr.temperature),
+            context_window: prev.and_then(|pr| pr.context_window),
+            max_tokens: p.default_max_tokens(),
+        })
     };
 
-    let alice_model = pick_model(
-        "Model for Alice (primary ghostwriter & chat):",
-        existing.as_ref().map(|c| c.personas.alice.model.as_str()),
-    )?;
-    let cheshire_model = pick_model(
-        "Model for Cheshire (unbiased cold-reader / editor):",
-        existing
-            .as_ref()
-            .map(|c| c.personas.cheshire.model.as_str())
-            .or(Some(alice_model.as_str())),
-    )?;
-    let caterpillar_model = pick_model(
-        "Model for Caterpillar (continuity & state distiller):",
-        existing
-            .as_ref()
-            .map(|c| c.personas.caterpillar.model.as_str())
-            .or(Some(alice_model.as_str())),
-    )?;
-    let rabbit_model = pick_model(
-        "Model for White Rabbit (fact scout):",
-        existing
-            .as_ref()
-            .map(|c| c.personas.white_rabbit.model.as_str())
-            .or(Some(alice_model.as_str())),
-    )?;
-    let seven_model = pick_model(
-        "Model for Seven (visual scene & image prompts):",
-        existing
-            .as_ref()
-            .and_then(|c| c.personas.seven.as_ref().map(|p| p.model.as_str()))
-            .or(Some(alice_model.as_str())),
-    )?;
+    let alice = pick_persona(Persona::Alice, None)?;
+    let fallback = alice.model.clone();
+    let writer = pick_persona(Persona::Writer, Some(&fallback))?;
+    let cheshire = pick_persona(Persona::Cheshire, Some(&fallback))?;
+    let caterpillar = pick_persona(Persona::Caterpillar, Some(&fallback))?;
+    let white_rabbit = pick_persona(Persona::WhiteRabbit, Some(&fallback))?;
+    let seven = pick_persona(Persona::Seven, Some(&fallback))?;
 
     let default_ctx = existing.as_ref().map(|c| c.context_window).unwrap_or(64_000);
-    let context_window: usize = CustomType::new("Context window budget (tokens, for auto-compaction):")
+    let context_window: usize = CustomType::new("Default context window budget (tokens, for 'auto'):")
         .with_default(default_ctx)
         .prompt()?;
 
@@ -631,37 +714,19 @@ async fn run_setup() -> Result<Config> {
         .prompt()?;
 
     let cfg = Config {
-        endpoint: endpoint.trim_end_matches('/').to_string(),
-        api_key,
+        endpoint: String::new(),
+        api_key: String::new(),
+        gateways,
         context_window,
         compact_ratio: 0.65,
         show_samples,
         personas: PersonasConfig {
-            alice: PersonaConfig {
-                model: alice_model,
-                temperature: 0.75,
-                max_tokens: 8192,
-            },
-            cheshire: PersonaConfig {
-                model: cheshire_model,
-                temperature: 0.4,
-                max_tokens: 2048,
-            },
-            caterpillar: PersonaConfig {
-                model: caterpillar_model,
-                temperature: 0.1,
-                max_tokens: 2048,
-            },
-            white_rabbit: PersonaConfig {
-                model: rabbit_model,
-                temperature: 0.2,
-                max_tokens: 1536,
-            },
-            seven: Some(PersonaConfig {
-                model: seven_model,
-                temperature: 0.7,
-                max_tokens: 1536,
-            }),
+            alice,
+            writer: Some(writer),
+            cheshire,
+            caterpillar,
+            white_rabbit,
+            seven: Some(seven),
         },
     };
 
@@ -845,19 +910,20 @@ async fn handle_slash_command(cmd: &str, engine: &mut Engine) -> Result<bool> {
 }
 
 fn print_persona_summary(cfg: &Config) {
-    for p in [
-        Persona::Alice,
-        Persona::Cheshire,
-        Persona::Caterpillar,
-        Persona::WhiteRabbit,
-        Persona::Seven,
-    ] {
+    for p in Persona::ALL {
         let pc = cfg.persona(p);
+        let gw = cfg.gateway_for(p);
+        let temp = cfg.effective_temperature(p);
+        let ctx = match pc.context_window {
+            Some(n) if n > 0 => format!("{n}"),
+            _ => "auto".to_string(),
+        };
         println!(
-            "  {} {} {}",
+            "  {} {} {} {}",
             format!("{:<13}", p.display_name()).dimmed(),
+            format!("[{}]", gw.name).cyan(),
             pc.model.white(),
-            format!("(temp {}, max {})", pc.temperature, pc.max_tokens).dimmed()
+            format!("(temp {temp}, ctx {ctx})").dimmed()
         );
     }
 }
@@ -875,19 +941,29 @@ async fn print_doctor_report(workspace: &Path) {
     }
     match Config::load() {
         Ok(Some(cfg)) => {
-            let client = LlmClient::new(&cfg.endpoint, &cfg.api_key);
-            match client.fetch_models().await {
-                Ok(m) => {
-                    println!("  {} {}", "[OK]".green().bold(), "Endpoint reachable".bold());
-                    println!(
-                        "       {} ({} models available)",
-                        cfg.endpoint.dimmed(),
-                        m.len()
-                    );
-                }
-                Err(e) => {
-                    println!("  {} {}", "[WARN]".yellow().bold(), "Endpoint unreachable".bold());
-                    println!("       {} ({e})", cfg.endpoint.dimmed());
+            for gw in &cfg.gateways {
+                let client = LlmClient::new(&gw.endpoint, &gw.api_key);
+                match client.fetch_models().await {
+                    Ok(m) => {
+                        println!(
+                            "  {} {}",
+                            "[OK]".green().bold(),
+                            format!("Gateway '{}' reachable", gw.name).bold()
+                        );
+                        println!(
+                            "       {} ({} models available)",
+                            gw.endpoint.dimmed(),
+                            m.len()
+                        );
+                    }
+                    Err(e) => {
+                        println!(
+                            "  {} {}",
+                            "[WARN]".yellow().bold(),
+                            format!("Gateway '{}' unreachable", gw.name).bold()
+                        );
+                        println!("       {} ({e})", gw.endpoint.dimmed());
+                    }
                 }
             }
         }

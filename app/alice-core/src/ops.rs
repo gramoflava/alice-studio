@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::config::{Config, Persona};
 use crate::custom::CustomLayer;
-use crate::llm::{ChatRequest, LlmClient, Message};
+use crate::llm::{ChatRequest, Message};
 use crate::tools;
 
 /// Scaffolds a new book folder under `Books/<title>/` with `Bible.md`, `State.md`, and `Timeline.md`.
@@ -129,13 +129,13 @@ pub async fn generate_image_prompt(
         }
     }
 
-    let client = LlmClient::new(&config.endpoint, &config.api_key);
+    let client = config.client_for(Persona::Seven);
     let pcfg = config.persona(Persona::Seven);
     let req = ChatRequest {
         model: pcfg.model.clone(),
         messages: vec![Message::system(role_prompt), Message::user(user_payload)],
         tools: Vec::new(),
-        temperature: pcfg.temperature,
+        temperature: config.effective_temperature(Persona::Seven),
         max_tokens: pcfg.max_tokens,
     };
     let resp = client.chat_once(&req).await?;
@@ -213,8 +213,8 @@ pub async fn generate_voice_sample(
     }
     sys.push_str(&format!("\n--- VOICE RULES ---\n{}\n", voice_rules.trim()));
 
-    let client = LlmClient::new(&config.endpoint, &config.api_key);
-    let pcfg = config.persona(Persona::Alice);
+    let client = config.client_for(Persona::Writer);
+    let pcfg = config.persona(Persona::Writer);
     let req = ChatRequest {
         model: pcfg.model.clone(),
         messages: vec![
@@ -222,7 +222,7 @@ pub async fn generate_voice_sample(
             Message::user(format!("Scene prompt: {}", sample_prompt.trim())),
         ],
         tools: Vec::new(),
-        temperature: pcfg.temperature,
+        temperature: config.effective_temperature(Persona::Writer),
         max_tokens: 1024,
     };
     let resp = client.chat_once(&req).await?;
@@ -261,7 +261,7 @@ Output ONLY clean markdown in this exact template:
 - **Does:** <3–5 concrete stylistic moves>
 - **Never:** <3–5 concrete prohibitions>";
 
-    let client = LlmClient::new(&config.endpoint, &config.api_key);
+    let client = config.client_for(Persona::Alice);
     let pcfg = config.persona(Persona::Alice);
     let req = ChatRequest {
         model: pcfg.model.clone(),
@@ -317,7 +317,7 @@ Rules:
         )
     };
 
-    let client = LlmClient::new(&config.endpoint, &config.api_key);
+    let client = config.client_for(Persona::Alice);
     let pcfg = config.persona(Persona::Alice);
     let req = ChatRequest {
         model: pcfg.model.clone(),
@@ -325,6 +325,67 @@ Rules:
         tools: Vec::new(),
         temperature: 0.45,
         max_tokens: 1200,
+    };
+    let resp = client.chat_once(&req).await?;
+    Ok(resp.content)
+}
+
+/// Runs any crew persona (writer, cheshire, caterpillar, white-rabbit, seven) directly with its
+/// configured gateway, model, temperature, and isolation rules.
+pub async fn run_crew(
+    workspace: &Path,
+    config: &Config,
+    persona: Persona,
+    instruction: &str,
+    files: &[String],
+) -> Result<String> {
+    if persona == Persona::Alice {
+        bail!("use interactive chat or --prompt for Alice; `crew` is for specialist crew personas");
+    }
+    let custom = CustomLayer::load(workspace).unwrap_or_default();
+    if persona == Persona::Cheshire {
+        tools::validate_cheshire_files_with_config(files, &custom.toml.cheshire)?;
+    }
+
+    let role_file = workspace
+        .join("studio")
+        .join("crew")
+        .join(format!("{}.md", persona.as_str()));
+    let mut role_prompt = fs::read_to_string(&role_file)
+        .with_context(|| format!("missing {}", role_file.display()))?;
+    if let Some(extra) = custom.crew_addition(persona.as_str()) {
+        role_prompt.push_str(&format!(
+            "\n\n---\n\n## User Custom Instructions\n\n{extra}\n"
+        ));
+    }
+    if persona == Persona::Writer {
+        let craft = fs::read_to_string(workspace.join("studio").join("craft.md")).unwrap_or_default();
+        if !craft.trim().is_empty() {
+            role_prompt.push_str(&format!("\n\n---\n\n{craft}\n"));
+        }
+        if let Some(extra) = &custom.craft_extra {
+            role_prompt.push_str(&format!(
+                "\n\n---\n\n## User Custom Craft Rules (from custom/craft.md)\n\n{extra}\n"
+            ));
+        }
+    }
+
+    let mut user_payload = String::new();
+    user_payload.push_str(instruction.trim());
+    for f in files {
+        let p = tools::resolve_safe_path(workspace, f)?;
+        let body = fs::read_to_string(&p).with_context(|| format!("failed reading {f}"))?;
+        user_payload.push_str(&format!("\n\n--- FILE: {f} ---\n{body}\n--- END FILE ---"));
+    }
+
+    let client = config.client_for(persona);
+    let pcfg = config.persona(persona);
+    let req = ChatRequest {
+        model: pcfg.model.clone(),
+        messages: vec![Message::system(role_prompt), Message::user(user_payload)],
+        tools: Vec::new(),
+        temperature: config.effective_temperature(persona),
+        max_tokens: pcfg.max_tokens,
     };
     let resp = client.chat_once(&req).await?;
     Ok(resp.content)

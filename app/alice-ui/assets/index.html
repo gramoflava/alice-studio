@@ -335,33 +335,37 @@
 </dialog>
 
 <!-- Settings Dialog -->
-<dialog id="settingsModal">
-  <div class="dlg__head">Endpoint &amp; Crew Setup</div>
+<dialog id="settingsModal" class="alice-dlg--settings">
+  <div class="dlg__head alice-dlg-head-row">
+    <span>Settings</span>
+    <div class="alice-tabs" role="tablist">
+      <button type="button" class="alice-tab is-active" id="tabBtnGateways" role="tab" aria-selected="true">Gateways</button>
+      <button type="button" class="alice-tab" id="tabBtnPersonas" role="tab" aria-selected="false">Personas</button>
+    </div>
+  </div>
   <div class="dlg__body">
-    <div class="field">
-      <label for="cfgEndpoint">OpenAI-compatible Endpoint URL</label>
-      <div style="display:flex;gap:var(--space-2);">
-        <input class="input" type="text" id="cfgEndpoint" placeholder="http://127.0.0.1:1114/v1" />
-        <button class="btn" id="fetchModelsBtn">Fetch models</button>
+    <div id="tabGateways" class="alice-settings-stack">
+      <div class="hint">Configure one or more OpenAI-compatible API gateways (local servers like oMLX / Ollama / LM Studio, or remote providers like OpenRouter / OpenAI).</div>
+      <div id="gatewaysList" class="alice-settings-stack"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;padding-top:var(--space-1);">
+        <button type="button" class="btn" id="addGatewayBtn">
+          <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <span>Add Gateway</span>
+        </button>
+        <label class="switch">
+          <input type="checkbox" id="cfgShowSamples" checked />
+          <span class="switch__track"></span>
+          <span class="switch__label">Show sample books &amp; voices</span>
+        </label>
       </div>
     </div>
-    <div class="field">
-      <label for="cfgKey">API Key <span class="field__key">optional for local</span></label>
-      <input class="input" type="password" id="cfgKey" placeholder="Leave blank if unchanged" />
+
+    <div id="tabPersonas" class="alice-settings-stack" style="display:none;">
+      <div class="hint">Assign each persona its own gateway, model, context budget (leave blank for <code>auto</code>), and temperature (leave blank for persona default).</div>
+      <div id="personasList" class="alice-settings-stack"></div>
     </div>
-    <div class="field"><label for="cfgAlice">Alice <span class="field__key">ghostwriter</span></label><input class="input" type="text" id="cfgAlice" list="modelChoices" /></div>
-    <div class="field"><label for="cfgCheshire">Cheshire <span class="field__key">cold-reader</span></label><input class="input" type="text" id="cfgCheshire" list="modelChoices" /></div>
-    <div class="field"><label for="cfgCaterpillar">Caterpillar <span class="field__key">continuity</span></label><input class="input" type="text" id="cfgCaterpillar" list="modelChoices" /></div>
-    <div class="field"><label for="cfgRabbit">White Rabbit <span class="field__key">research</span></label><input class="input" type="text" id="cfgRabbit" list="modelChoices" /></div>
-    <div class="field"><label for="cfgSeven">Seven <span class="field__key">image prompts</span></label><input class="input" type="text" id="cfgSeven" list="modelChoices" /></div>
-    <div class="field"><label for="cfgCtx">Context Window Budget <span class="field__key">tokens</span></label><input class="input" type="number" id="cfgCtx" value="64000" /></div>
-    <label class="switch">
-      <input type="checkbox" id="cfgShowSamples" checked />
-      <span class="switch__track"></span>
-      <span class="switch__label">Show sample books &amp; voices</span>
-    </label>
-    <datalist id="modelChoices"></datalist>
-    <div class="hint" id="cfgStatus"></div>
+
+    <div class="hint" id="cfgStatus" style="margin-top:var(--space-2);"></div>
   </div>
   <div class="dlg__foot">
     <button class="btn" id="closeSettingsBtn">Cancel</button>
@@ -985,18 +989,238 @@ function openVoicesModal() {
   $('voicesModal').showModal();
 }
 
+const settingsDraft = {
+  tab: 'gateways',
+  gateways: [],
+  personas: [],
+  modelsByGw: {},
+};
+
+function switchSettingsTab(tab) {
+  settingsDraft.tab = tab;
+  $('tabGateways').style.display = tab === 'gateways' ? 'flex' : 'none';
+  $('tabPersonas').style.display = tab === 'personas' ? 'flex' : 'none';
+  $('tabBtnGateways').classList.toggle('is-active', tab === 'gateways');
+  $('tabBtnGateways').setAttribute('aria-selected', String(tab === 'gateways'));
+  $('tabBtnPersonas').classList.toggle('is-active', tab === 'personas');
+  $('tabBtnPersonas').setAttribute('aria-selected', String(tab === 'personas'));
+  if (tab === 'personas') renderPersonasTab();
+}
+
+async function fetchModelsForGateway(gw) {
+  if (!gw || !gw.endpoint.trim()) {
+    $('cfgStatus').textContent = 'Enter a gateway endpoint URL first.';
+    return [];
+  }
+  $('cfgStatus').textContent = `Fetching models from ${gw.name || gw.endpoint}…`;
+  const r = await fetch('/api/models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      gateway_name: gw.name || '',
+      endpoint: gw.endpoint.trim(),
+      api_key: gw.api_key || '',
+    }),
+  });
+  if (!r.ok) {
+    $('cfgStatus').textContent = `Failed (${gw.name}): ` + await r.text();
+    return null;
+  }
+  const models = await r.json();
+  settingsDraft.modelsByGw[gw.name] = models;
+  $('cfgStatus').textContent = `Loaded ${models.length} model(s) from ${gw.name}.`;
+  return models;
+}
+
+function renderGatewaysTab() {
+  const list = $('gatewaysList');
+  list.innerHTML = '';
+  settingsDraft.gateways.forEach((gw, idx) => {
+    const card = document.createElement('div');
+    card.className = 'solid alice-gw-card';
+    const cached = settingsDraft.modelsByGw[gw.name];
+    const badgeText = Array.isArray(cached) ? `${cached.length} models` : (gw.has_api_key ? 'key saved' : '');
+    card.innerHTML = `
+      <div class="alice-gw-grid">
+        <div class="alice-mini-field">
+          <label>Name</label>
+          <input class="input" type="text" data-k="name" placeholder="local" value="${escapeHtml(gw.name || '')}" />
+        </div>
+        <div class="alice-mini-field">
+          <label>Endpoint URL</label>
+          <input class="input" type="text" data-k="endpoint" placeholder="http://127.0.0.1:1114/v1" value="${escapeHtml(gw.endpoint || '')}" />
+        </div>
+        <div class="alice-mini-field">
+          <label>API Key</label>
+          <input class="input" type="password" data-k="api_key" placeholder="${gw.has_api_key ? 'Saved (blank = keep)' : 'Optional for local'}" value="${escapeHtml(gw.api_key || '')}" />
+        </div>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <button type="button" class="btn" data-act="fetch" title="Fetch models from this gateway">Fetch</button>
+          <button type="button" class="btn btn--quiet" data-act="remove" title="Remove gateway" ${settingsDraft.gateways.length <= 1 ? 'disabled' : ''}>
+            <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      ${badgeText ? `<div class="hint">${escapeHtml(badgeText)}</div>` : ''}
+    `;
+    card.querySelectorAll('input').forEach(inp => {
+      inp.oninput = () => {
+        const k = inp.getAttribute('data-k');
+        const oldName = gw.name;
+        gw[k] = inp.value;
+        if (k === 'name' && oldName && oldName !== gw.name) {
+          if (settingsDraft.modelsByGw[oldName]) {
+            settingsDraft.modelsByGw[gw.name] = settingsDraft.modelsByGw[oldName];
+            delete settingsDraft.modelsByGw[oldName];
+          }
+          settingsDraft.personas.forEach(p => { if (p.gateway === oldName) p.gateway = gw.name; });
+        }
+      };
+    });
+    card.querySelector('[data-act="fetch"]').onclick = async () => {
+      await fetchModelsForGateway(gw);
+      renderGatewaysTab();
+    };
+    card.querySelector('[data-act="remove"]').onclick = () => {
+      if (settingsDraft.gateways.length <= 1) return;
+      settingsDraft.gateways.splice(idx, 1);
+      renderGatewaysTab();
+    };
+    list.appendChild(card);
+  });
+}
+
+function renderPersonasTab() {
+  const list = $('personasList');
+  list.innerHTML = '';
+  const validGws = settingsDraft.gateways.filter(g => g.name.trim());
+  const defaultGwName = validGws[0]?.name || 'local';
+
+  settingsDraft.personas.forEach((p) => {
+    if (!validGws.some(g => g.name === p.gateway)) {
+      p.gateway = defaultGwName;
+    }
+    const card = document.createElement('div');
+    card.className = 'solid alice-persona-card';
+
+    const models = settingsDraft.modelsByGw[p.gateway] || [];
+    const modelOpts = [];
+    if (p.model && !models.includes(p.model)) modelOpts.push(p.model);
+    for (const m of models) modelOpts.push(m);
+
+    card.innerHTML = `
+      <div class="alice-persona-head">
+        <span class="alice-persona-name">${escapeHtml(p.name)}</span>
+        <span class="alice-persona-role">${escapeHtml(p.role)}</span>
+      </div>
+      <div class="alice-persona-grid">
+        <div class="alice-mini-field">
+          <label>Gateway</label>
+          <div class="alice-gw-fetch-row">
+            <select data-k="gateway"></select>
+            <button type="button" class="btn btn--icon" data-act="fetch" title="Fetch models for this gateway" aria-label="Fetch models">
+              <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="alice-mini-field">
+          <label>Model</label>
+          <select data-k="model"></select>
+        </div>
+        <div class="alice-mini-field">
+          <label>Context</label>
+          <input class="input" type="number" data-k="context_window" min="2048" step="1024" placeholder="auto" value="${p.context_window ? p.context_window : ''}" />
+        </div>
+        <div class="alice-mini-field">
+          <label>Temp</label>
+          <input class="input" type="number" data-k="temperature" min="0" max="2" step="0.05" placeholder="${p.default_temperature}" value="${p.temperature !== null && p.temperature !== undefined ? p.temperature : ''}" />
+        </div>
+      </div>
+    `;
+
+    const gwSel = card.querySelector('select[data-k="gateway"]');
+    for (const g of validGws) {
+      const opt = document.createElement('option');
+      opt.value = g.name;
+      opt.textContent = g.name;
+      if (g.name === p.gateway) opt.selected = true;
+      gwSel.appendChild(opt);
+    }
+
+    const modelSel = card.querySelector('select[data-k="model"]');
+    if (!modelOpts.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Click fetch or enter custom…';
+      modelSel.appendChild(opt);
+    }
+    for (const m of modelOpts) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m;
+      if (m === p.model) opt.selected = true;
+      modelSel.appendChild(opt);
+    }
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = 'Custom model ID…';
+    modelSel.appendChild(customOpt);
+
+    gwSel.onchange = () => {
+      p.gateway = gwSel.value;
+      renderPersonasTab();
+    };
+    modelSel.onchange = () => {
+      if (modelSel.value === '__custom__') {
+        const entered = prompt(`Custom model ID for ${p.name}:`, p.model || '');
+        if (entered && entered.trim()) {
+          p.model = entered.trim();
+        }
+        renderPersonasTab();
+      } else {
+        p.model = modelSel.value;
+      }
+    };
+    card.querySelector('[data-act="fetch"]').onclick = async () => {
+      const gw = settingsDraft.gateways.find(g => g.name === p.gateway);
+      const fetched = await fetchModelsForGateway(gw);
+      if (fetched && fetched.length && !p.model) {
+        p.model = fetched[0];
+      }
+      renderPersonasTab();
+    };
+    card.querySelector('input[data-k="context_window"]').oninput = (e) => {
+      const v = e.target.value.trim();
+      p.context_window = v ? parseInt(v, 10) || null : null;
+    };
+    card.querySelector('input[data-k="temperature"]').oninput = (e) => {
+      const v = e.target.value.trim();
+      p.temperature = v === '' ? null : (Number.isNaN(parseFloat(v)) ? null : parseFloat(v));
+    };
+
+    list.appendChild(card);
+  });
+}
+
 function openSettings() {
   const c = state.config || {};
-  $('cfgEndpoint').value = c.endpoint || 'http://127.0.0.1:1114/v1';
-  $('cfgKey').value = '';
-  $('cfgAlice').value = c.alice_model || '';
-  $('cfgCheshire').value = c.cheshire_model || '';
-  $('cfgCaterpillar').value = c.caterpillar_model || '';
-  $('cfgRabbit').value = c.white_rabbit_model || '';
-  $('cfgSeven').value = c.seven_model || c.alice_model || '';
-  $('cfgCtx').value = c.context_window || 64000;
+  settingsDraft.gateways = (c.gateways && c.gateways.length)
+    ? c.gateways.map(g => ({ name: g.name, endpoint: g.endpoint, api_key: '', has_api_key: !!g.has_api_key }))
+    : [{ name: 'local', endpoint: 'http://127.0.0.1:1114/v1', api_key: '', has_api_key: false }];
+  settingsDraft.personas = (c.personas && c.personas.length)
+    ? c.personas.map(p => ({ ...p }))
+    : [
+        { id: 'alice', name: 'Alice', role: 'director & studio lead', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.65 },
+        { id: 'writer', name: 'Writer', role: 'prose novelist', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.85 },
+        { id: 'cheshire', name: 'Cheshire', role: 'cold-reader', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.35 },
+        { id: 'caterpillar', name: 'Caterpillar', role: 'continuity', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.15 },
+        { id: 'white-rabbit', name: 'White Rabbit', role: 'fact scout', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.2 },
+        { id: 'seven', name: 'Seven', role: 'image prompts', gateway: 'local', model: '', context_window: null, temperature: null, default_temperature: 0.65 },
+      ];
   $('cfgShowSamples').checked = c.show_samples !== false;
   $('cfgStatus').textContent = '';
+  renderGatewaysTab();
+  switchSettingsTab('gateways');
   $('settingsModal').showModal();
 }
 
@@ -1265,7 +1489,7 @@ $('vbPromoteBtn').onclick = async () => {
 };
 $('vbRegenBtn').onclick = async () => {
   $('vbRegenBtn').disabled = true;
-  $('vbStatus').textContent = 'Generating sample with Alice…';
+  $('vbStatus').textContent = 'Generating sample with Writer…';
   $('vbOutput').innerHTML = '<span class="hint">Writing sample paragraphs…</span>';
   try {
     const r = await fetch('/api/voice/sample', {
@@ -1381,46 +1605,45 @@ $('chatInput').addEventListener('paste', (e) => {
 
 $('settingsBtn').onclick = openSettings;
 $('closeSettingsBtn').onclick = () => $('settingsModal').close();
-$('fetchModelsBtn').onclick = async () => {
-  $('cfgStatus').textContent = 'Fetching models…';
-  const r = await fetch('/api/models', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint: $('cfgEndpoint').value, api_key: $('cfgKey').value }),
+$('tabBtnGateways').onclick = () => switchSettingsTab('gateways');
+$('tabBtnPersonas').onclick = () => switchSettingsTab('personas');
+$('addGatewayBtn').onclick = () => {
+  const n = settingsDraft.gateways.length + 1;
+  settingsDraft.gateways.push({
+    name: `gateway-${n}`,
+    endpoint: 'https://openrouter.ai/api/v1',
+    api_key: '',
+    has_api_key: false,
   });
-  if (!r.ok) { $('cfgStatus').textContent = 'Failed: ' + await r.text(); return; }
-  const models = await r.json();
-  const dl = $('modelChoices');
-  dl.innerHTML = '';
-  for (const m of models) {
-    const o = document.createElement('option');
-    o.value = m;
-    dl.appendChild(o);
-  }
-  if (models.length && !$('cfgAlice').value) {
-    $('cfgAlice').value = models[0];
-    $('cfgCheshire').value = models[0];
-    $('cfgCaterpillar').value = models[0];
-    $('cfgRabbit').value = models[0];
-    $('cfgSeven').value = models[0];
-  }
-  $('cfgStatus').textContent = `Loaded ${models.length} model(s).`;
+  renderGatewaysTab();
 };
 $('saveSettingsBtn').onclick = async () => {
   $('cfgStatus').textContent = 'Saving…';
+  const byId = (id) => {
+    const p = settingsDraft.personas.find(x => x.id === id) || {};
+    return {
+      gateway: p.gateway || '',
+      model: p.model || '',
+      context_window: p.context_window || null,
+      temperature: p.temperature !== null && p.temperature !== undefined ? p.temperature : null,
+    };
+  };
   const r = await fetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: $('cfgEndpoint').value,
-      api_key: $('cfgKey').value,
-      context_window: parseInt($('cfgCtx').value, 10) || 64000,
+      gateways: settingsDraft.gateways.map(g => ({
+        name: g.name,
+        endpoint: g.endpoint,
+        api_key: g.api_key || '',
+      })),
       show_samples: $('cfgShowSamples').checked,
-      alice_model: $('cfgAlice').value,
-      cheshire_model: $('cfgCheshire').value,
-      caterpillar_model: $('cfgCaterpillar').value,
-      white_rabbit_model: $('cfgRabbit').value,
-      seven_model: $('cfgSeven').value,
+      alice: byId('alice'),
+      writer: byId('writer'),
+      cheshire: byId('cheshire'),
+      caterpillar: byId('caterpillar'),
+      white_rabbit: byId('white-rabbit'),
+      seven: byId('seven'),
     }),
   });
   if (!r.ok) { $('cfgStatus').textContent = 'Error: ' + await r.text(); return; }
