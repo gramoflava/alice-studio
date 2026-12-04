@@ -62,6 +62,9 @@
     <aside class="inspector alice-side-left" id="leftPane">
       <div class="alice-book-bar">
         <select class="alice-book-select" id="bookSelect" aria-label="Active book"></select>
+        <button class="btn btn--icon btn--primary" id="newBookBtn" title="New book" aria-label="New book">
+          <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        </button>
         <button class="btn btn--icon btn--quiet" id="refreshBtn" title="Refresh workspace" aria-label="Refresh workspace">
           <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
         </button>
@@ -277,6 +280,26 @@
   </div>
 </dialog>
 
+<!-- New Book Dialog -->
+<dialog id="newBookModal">
+  <div class="dlg__head">New Book</div>
+  <div class="dlg__body">
+    <div class="field">
+      <label for="newBookTitle">Book title</label>
+      <input class="input" type="text" id="newBookTitle" placeholder="e.g. The Glass Lighthouse" />
+    </div>
+    <div class="field">
+      <label for="newBookPremise">Rough premise &amp; Chapter 1 idea <span class="field__key">optional</span></label>
+      <textarea class="input" id="newBookPremise" rows="4" placeholder="Tell Alice the vibe, setting, or first scene — she'll spark it with you in chat."></textarea>
+    </div>
+    <div class="hint" id="newBookStatus"></div>
+  </div>
+  <div class="dlg__foot">
+    <button class="btn" id="closeNewBookBtn">Cancel</button>
+    <button class="btn btn--primary" id="createBookSubmitBtn">Create Book</button>
+  </div>
+</dialog>
+
 <!-- Voices Library Dialog -->
 <dialog id="voicesModal">
   <div class="dlg__head">Voices — Pull or Create</div>
@@ -484,7 +507,7 @@ async function loadBooks(keepSelection = false) {
     $('statChapters').textContent = '0';
     $('readerMeta').style.display = 'none';
     $('readerNav').style.display = 'none';
-    $('readerContent').innerHTML = '<div class="alice-empty">Clean slate — tell Alice what book you want to spark.</div>';
+    $('readerContent').innerHTML = '<div class="alice-empty"><p style="margin-bottom:var(--space-4);">Clean slate — no books yet.</p><button class="btn btn--primary" onclick="document.getElementById(\'newBookBtn\').click()">Create your first book</button></div>';
     await loadVoices();
     return;
   }
@@ -955,6 +978,43 @@ $('toggleRight').onclick = () => $('rightPane').classList.toggle('is-collapsed')
 $('lintBadge').onclick = () => $('lintPanel').classList.toggle('is-open');
 $('bookSelect').onchange = (e) => openBook(e.target.value, false);
 $('refreshBtn').onclick = () => loadBooks(true);
+
+$('newBookBtn').onclick = () => {
+  $('newBookTitle').value = '';
+  $('newBookPremise').value = '';
+  $('newBookStatus').textContent = '';
+  $('newBookModal').showModal();
+  $('newBookTitle').focus();
+};
+$('closeNewBookBtn').onclick = () => $('newBookModal').close();
+$('createBookSubmitBtn').onclick = async () => {
+  const title = $('newBookTitle').value.trim();
+  const premise = $('newBookPremise').value.trim();
+  if (!title) { $('newBookStatus').textContent = 'Enter a book title.'; return; }
+  $('newBookStatus').textContent = 'Creating…';
+  const r = await fetch('/api/books/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, premise: premise || null }),
+  });
+  if (!r.ok) { $('newBookStatus').textContent = await r.text(); return; }
+  const created = await r.json();
+  $('newBookModal').close();
+  // Start a fresh session for the new book
+  const sr = await fetch('/api/session/new', { method: 'POST' });
+  const sd = sr.ok ? await sr.json() : {};
+  renderSessionMessages({ id: sd.session_id || '', est_tokens: 0, items: [] });
+  await loadSessions(sd.session_id);
+  state.activeBook = created.name;
+  await loadBooks(true);
+  showToast(`Created "${created.name}"`);
+  if (premise) {
+    if ($('rightPane').classList.contains('collapsed') || $('rightPane').classList.contains('is-collapsed')) {
+      $('rightPane').classList.remove('is-collapsed');
+    }
+    sendChat(`Let's spark this new book "${created.name}". Here is my rough premise and Chapter 1 idea:\n\n${premise}`);
+  }
+};
 
 $('copyBookBtn').onclick = async () => {
   if (!state.activeBook) return;

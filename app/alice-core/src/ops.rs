@@ -8,6 +8,67 @@ use crate::custom::CustomLayer;
 use crate::llm::{ChatRequest, LlmClient, Message};
 use crate::tools;
 
+/// Scaffolds a new book folder under `Books/<title>/` with `Bible.md`, `State.md`, and `Timeline.md`.
+pub fn create_book(workspace: &Path, title: &str, premise: Option<&str>) -> Result<String> {
+    let clean = title.trim();
+    if clean.is_empty() {
+        bail!("book title cannot be empty");
+    }
+    if clean.contains('/') || clean.contains('\\') || clean.contains("..") {
+        bail!("book title cannot contain path separators");
+    }
+    let rel = format!("Books/{clean}");
+    let dir = tools::resolve_safe_path(workspace, &rel)?;
+    if dir.exists() {
+        bail!("book already exists: {clean}");
+    }
+    fs::create_dir_all(&dir)?;
+
+    let premise_text = premise
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("(Describe your premise in chat with Alice or edit this file directly.)");
+
+    let bible = format!(
+        "# {clean} — Bible\n\n\
+         ## Premise\n\
+         {premise_text}\n\n\
+         ## Target\n\
+         - Chapter length: ~2,000–2,500 words\n\n\
+         ## Voice\n\
+         - **POV & tense:** (to be shaped with Alice)\n\n\
+         ## Characters\n\
+         - (add characters as they emerge)\n\n\
+         ## World Rules\n\
+         - (add constraints as they emerge)\n\n\
+         ## Overarching Horizon (mutable)\n\
+         - (loose ideas — free to evolve)\n"
+    );
+    let state = format!(
+        "# {clean} — Living State\n\n\
+         ## Where We Are\n\
+         - Last chapter: None (ready to spark & workshop Chapter 1)\n\
+         - Clock: Day 1\n\
+         - Positions: (not yet set)\n\n\
+         ## Conditions & Gear\n\
+         - None yet.\n\n\
+         ## Knowledge & Tension\n\
+         - None yet.\n\n\
+         ## Open Threads (Soft Hooks)\n\
+         - None yet.\n"
+    );
+    let timeline = format!(
+        "# {clean} — Timeline\n\n\
+         ## Seed Canon\n\
+         - Book created.\n"
+    );
+
+    fs::write(dir.join("Bible.md"), bible)?;
+    fs::write(dir.join("State.md"), state)?;
+    fs::write(dir.join("Timeline.md"), timeline)?;
+    Ok(clean.to_string())
+}
+
 pub fn sanitize_filename_stem(raw: &str, fallback: &str) -> String {
     let s: String = raw
         .trim()

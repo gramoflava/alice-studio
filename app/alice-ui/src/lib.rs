@@ -64,6 +64,12 @@ struct BookDetail {
 }
 
 #[derive(Deserialize)]
+struct BookCreateInput {
+    title: String,
+    premise: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct BookQuery {
     name: String,
 }
@@ -286,6 +292,7 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/gramofdesign/theme.js", get(serve_gramof_theme_js))
         .route("/gramofdesign/tools.js", get(serve_gramof_tools_js))
         .route("/api/books", get(api_list_books))
+        .route("/api/books/create", post(api_create_book))
         .route("/api/book", get(api_book_detail))
         .route("/api/file", get(api_read_file))
         .route("/api/file/save", post(api_save_file))
@@ -418,6 +425,15 @@ async fn api_list_books(State(state): State<Arc<AppState>>) -> Json<Vec<BookSumm
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Json(out)
+}
+
+async fn api_create_book(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<BookCreateInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let created = ops::create_book(&state.workspace, &input.title, input.premise.as_deref())
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "name": created })))
 }
 
 async fn api_book_detail(

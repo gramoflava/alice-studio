@@ -55,6 +55,12 @@ struct Cli {
 enum Cmd {
     /// Start the interactive terminal REPL instead of the Studio UI
     Cli,
+    /// Create a new book folder under Books/<title>/ with starter Bible, State, and Timeline
+    NewBook {
+        title: String,
+        #[arg(long)]
+        premise: Option<String>,
+    },
     /// Scaffold a user-owned `custom/` folder (voices, crew rules, lint thresholds)
     InitCustom,
     /// Check workspace, endpoint, and `custom/` schema compatibility (guided upgrades)
@@ -289,6 +295,15 @@ fn spawn_event_printer(mut rx: mpsc::UnboundedReceiver<EngineEvent>) -> tokio::t
 async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
     match cmd {
         Cmd::Cli => unreachable!(),
+        Cmd::NewBook { title, premise } => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let created = ops::create_book(&workspace, &title, premise.as_deref())?;
+            println!("Created book: Books/{created}/ (Bible.md, State.md, Timeline.md)");
+            Ok(())
+        }
         Cmd::InitCustom => {
             let workspace = match root_arg {
                 Some(r) => r,
