@@ -1,9 +1,5 @@
 .DS_Store
 .env
-Studio.toml
-.alice/work/
-.alice/archive/
-.alice/generated-manifest.json
-.alice/layout.json
-.alice/**/__pycache__/
+__pycache__/
+*.pyc
 .claude/settings.local.json
