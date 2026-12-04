@@ -1,13 +1,14 @@
 # alice-studio
 
 An agentic fiction workshop built around **discovery co-writing**, **living
-continuity**, and a **tight crew of specialist subagents** — driven by any
-coding agent harness that reads `AGENTS.md` (Claude Code, Codex, OpenCode,
-Antigravity, Cursor, pi, etc.).
+continuity**, and a **tight crew of specialist subagents** — driven either by
+any coding agent harness that reads `AGENTS.md` (Claude Code, Codex, OpenCode,
+Antigravity, Cursor, pi, etc.) or directly through the **standalone Rust
+runner** in `app/`.
 
-No custom orchestration engine. No model-switching ceremony. No drafts folder
-clutter. Just plain markdown files, a tiny zero-dependency Python linter, and
-clear role boundaries.
+No custom workflow state machine. No model-switching ceremony. No drafts folder
+clutter. Just plain markdown files, a deterministic prose linter, and clear
+role boundaries.
 
 ## How it works
 
@@ -22,8 +23,8 @@ You talk to **Alice** — your ghostwriter and creative partner.
    pitches directions, writes short samples on request, and asks sharp
    questions until the chapter feels alive.
 3. **Write** — Say *"write it."* Alice drafts the full chapter to
-   `Books/<Book>/NN - <Title>.md`, runs `studio/lint.py` to catch mechanical
-   prose tics, and dispatches her crew:
+   `Books/<Book>/NN - <Title>.md`, runs the deterministic linter to catch
+   mechanical prose tics, and dispatches her crew:
    - **Cheshire** reads the chapter *cold* — with zero knowledge of the Bible,
      beat sheet, or chat history — for an unbiased editorial read.
    - **Caterpillar** checks timeline/date math, logs hard facts into
@@ -53,6 +54,9 @@ alice-studio/
 │   │   ├── write.md           # Draft to disk + lint + crew passes
 │   │   └── revise.md          # Targeted edits + state/ripple reconciliation
 │   └── voices/                # Optional reusable voice starting points
+├── app/                       # Standalone Rust runner (Cargo workspace)
+│   ├── alice-core/            # Decoupled async engine (SSE, tools, crew firewall, sessions, compaction, lint)
+│   └── alice-cli/             # v1 streaming REPL (`alice-studio --setup`, live crew visibility)
 └── Books/                     # Ready-written and in-progress books
     └── <Book>/
         ├── Bible.md           # Premise, Voice, Characters, World Rules, Horizon
@@ -61,13 +65,48 @@ alice-studio/
         └── 01 - <Title>.md    # Chapters (git is version history; no drafts/)
 ```
 
-## Tools
+## Standalone Rust runner (`app/`)
+
+Run Alice directly against any OpenAI-compatible endpoint (oMLX, Ollama,
+llama.cpp, LM Studio, OpenRouter, etc.) with no external coding-agent harness
+and zero Python runtime dependency:
 
 ```sh
-# Run deterministic prose checks on a chapter (word count, repetition, rhythm, meta-leakage)
-python3 studio/lint.py check "Books/<Book>/01 - Title.md"
+# Build the release binary (once)
+cd app && cargo build --release
 
-# Compile all chapters of a book into a single readable markdown manuscript
+# Configure endpoint, API key, fetch available models, and assign personas
+./app/target/release/alice-studio --setup
+
+# Start a workshop session with Alice (or --last / --resume <id>)
+./app/target/release/alice-studio
+
+# Single-turn / scripted prompt (combinable with --last)
+./app/target/release/alice-studio --last -p "status"
+```
+
+What the runner provides:
+- **Live orchestration visibility** — streams Alice's tokens alongside clear
+  status badges for every tool call and crew dispatch (`Cheshire`,
+  `Caterpillar`, `White Rabbit`).
+- **Code-enforced Cheshire firewall** — blocks `Bible.md`, `State.md`,
+  `Timeline.md`, and `studio/` from ever entering Cheshire's context window.
+- **Sessions & context compaction** — JSONL sessions stored outside the repo,
+  automatic pruning of old tool payloads, and automatic/manual (`/compact`)
+  compaction.
+- **Built-in linter & compiler** — `alice-studio lint <chapter.md>` and
+  `alice-studio compile "Books/<Book>"`.
+- **Native UI ready** — `alice-core` emits a clean async `EngineEvent` stream
+  so a native desktop UI (e.g. Tauri v2) can plug directly into it later.
+
+## External harness tools
+
+When driving `studio/` from an external coding agent (Claude Code, Codex,
+OpenCode, Antigravity, etc.), the zero-dependency Python linter/compiler works
+standalone:
+
+```sh
+python3 studio/lint.py check "Books/<Book>/01 - Title.md"
 python3 studio/lint.py compile "Books/<Book>" -o "/tmp/Book.md"
 ```
 
@@ -77,12 +116,16 @@ python3 studio/lint.py compile "Books/<Book>" -o "/tmp/Book.md"
   through the redesigned workshop with `Bible.md`, `State.md`, `Timeline.md`,
   Cheshire cold-reads, and Caterpillar continuity audits preserved alongside
   the chapters.
+- ***The Salt Clock*** — 2-chapter miniature written end-to-end by the
+  standalone Rust harness (`app/`) running against local oMLX
+  (`gemma-4-26b-a4b` + `qwen3.8-flash-next`).
 - **Earlier finished books** from previous studio runs: *A Sky Made of Nerves*,
   *An Atlas of Absences*, *Bee*, and *The Winter Relay*.
 
 ## Branches
 
-- `main` — Current workshop (discovery co-writing, living state, tight crew).
+- `main` — Current workshop (discovery co-writing, living state, tight crew,
+  and standalone Rust runner).
 - `less-is-more` — Frozen snapshot of the manual local-model playbook variant.
 - `archive/local-director` — Frozen snapshot of the earlier OpenCode + Python
   local-director experiment.

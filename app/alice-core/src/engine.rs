@@ -1,0 +1,438 @@
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::config::{Config, Persona};
+use crate::llm::{ChatRequest, LlmClient, Message};
+use crate::session::Session;
+use crate::tools;
+
+const MAX_TOOL_ROUNDS: usize = 14;
+
+#[derive(Debug, Clone)]
+pub enum EngineEvent {
+    AgentStart {
+        agent: String,
+        model: String,
+    },
+    Token(String),
+    ToolStart {
+        name: String,
+        summary: String,
+    },
+    ToolDone {
+        name: String,
+        summary: String,
+        ok: bool,
+    },
+    CrewStart {
+        role: String,
+        model: String,
+        detail: String,
+    },
+    CrewDone {
+        role: String,
+        summary: String,
+    },
+    Compacted {
+        before_messages: usize,
+        after_messages: usize,
+        est_tokens: usize,
+    },
+    Warning(String),
+    TurnComplete {
+        est_tokens: usize,
+    },
+}
+
+pub struct Engine {
+    pub workspace_root: PathBuf,
+    pub config: Config,
+    pub client: LlmClient,
+    pub session: Session,
+    system_prompt: String,
+}
+
+impl Engine {
+    pub fn new(workspace_root: PathBuf, config: Config, session: Session) -> Result<Self> {
+        let client = LlmClient::new(&config.endpoint, &config.api_key);
+        let system_prompt = build_alice_system_prompt(&workspace_root)?;
+        Ok(Self {
+            workspace_root,
+            config,
+            client,
+            session,
+            system_prompt,
+        })
+    }
+
+    pub fn estimated_total_tokens(&self) -> usize {
+        self.system_prompt.len() / 4 + self.session.estimated_tokens()
+    }
+
+    pub async fn send_user_message(
+        &mut self,
+        user_text: &str,
+        tx: UnboundedSender<EngineEvent>,
+    ) -> Result<String> {
+        self.session.push(Message::user(user_text))?;
+
+        // Auto-compact if approaching context budget
+        let threshold = (self.config.context_window as f32 * self.config.compact_ratio) as usize;
+        if self.estimated_total_tokens() > threshold && self.session.messages.len() > 6 {
+            self.compact_now(tx.clone()).await?;
+        }
+
+        let alice_cfg = self.config.persona(Persona::Alice).clone();
+        let tool_defs = tools::alice_tool_definitions();
+        let mut final_reply = String::new();
+        let mut last_write_path: Option<String> = None;
+        let mut consecutive_same_write: usize = 0;
+
+        for _round in 0..MAX_TOOL_ROUNDS {
+            let _ = tx.send(EngineEvent::AgentStart {
+                agent: "Alice".into(),
+                model: alice_cfg.model.clone(),
+            });
+
+            let mut wire_messages = Vec::with_capacity(self.session.messages.len() + 1);
+            wire_messages.push(Message::system(self.system_prompt.clone()));
+            wire_messages.extend(prune_old_tool_payloads(&self.session.messages));
+
+            let req = ChatRequest {
+                model: alice_cfg.model.clone(),
+                messages: wire_messages,
+                tools: tool_defs.clone(),
+                temperature: alice_cfg.temperature,
+                max_tokens: alice_cfg.max_tokens,
+            };
+
+            let tx_tok = tx.clone();
+            let resp = self
+                .client
+                .chat_stream(&req, move |tok| {
+                    let _ = tx_tok.send(EngineEvent::Token(tok));
+                })
+                .await?;
+
+            if resp.finish_reason.as_deref() == Some("length") {
+                let _ = tx.send(EngineEvent::Warning(
+                    "Model hit max_tokens limit; output may be truncated.".into(),
+                ));
+            }
+
+            let assistant_msg = Message::assistant(
+                if resp.content.is_empty() {
+                    None
+                } else {
+                    Some(resp.content.clone())
+                },
+                if resp.tool_calls.is_empty() {
+                    None
+                } else {
+                    Some(resp.tool_calls.clone())
+                },
+            );
+            self.session.push(assistant_msg)?;
+
+            if resp.tool_calls.is_empty() {
+                final_reply = resp.content;
+                break;
+            }
+
+            for tc in &resp.tool_calls {
+                let name = tc.function.name.as_str();
+                let args: Value = serde_json::from_str(&tc.function.arguments)
+                    .unwrap_or_else(|_| Value::Object(Default::default()));
+
+                let result_text = if name == "call_crew" {
+                    consecutive_same_write = 0;
+                    last_write_path = None;
+                    self.dispatch_crew(&args, &tx).await
+                } else {
+                    let summary = summarize_tool_call(name, &args);
+                    if name == "write_file" {
+                        if last_write_path.as_deref() == Some(summary.as_str()) {
+                            consecutive_same_write += 1;
+                        } else {
+                            last_write_path = Some(summary.clone());
+                            consecutive_same_write = 1;
+                        }
+                    } else {
+                        consecutive_same_write = 0;
+                        last_write_path = None;
+                    }
+
+                    let _ = tx.send(EngineEvent::ToolStart {
+                        name: name.to_string(),
+                        summary: summary.clone(),
+                    });
+                    let exec_res = if name == "write_file" && consecutive_same_write >= 3 {
+                        Err(anyhow::anyhow!(
+                            "Loop guard: you already overwrote {summary} twice in a row without running another tool. Stop rewriting; either call run_lint to check the exact failure or reply to the user."
+                        ))
+                    } else {
+                        match name {
+                            "list_files" => tools::exec_list_files(&self.workspace_root, &args),
+                            "read_file" => tools::exec_read_file(&self.workspace_root, &args),
+                            "write_file" => tools::exec_write_file(&self.workspace_root, &args),
+                            "edit_file" => tools::exec_edit_file(&self.workspace_root, &args),
+                            "run_lint" => tools::exec_run_lint(&self.workspace_root, &args),
+                            other => Err(anyhow::anyhow!("unknown tool: {other}")),
+                        }
+                    };
+                    match exec_res {
+                        Ok(out) => {
+                            let brief = first_line_preview(&out, 100);
+                            let _ = tx.send(EngineEvent::ToolDone {
+                                name: name.to_string(),
+                                summary: brief,
+                                ok: true,
+                            });
+                            out
+                        }
+                        Err(e) => {
+                            let msg = format!("Tool error: {e}");
+                            let _ = tx.send(EngineEvent::ToolDone {
+                                name: name.to_string(),
+                                summary: msg.clone(),
+                                ok: false,
+                            });
+                            msg
+                        }
+                    }
+                };
+
+                self.session
+                    .push(Message::tool_result(tc.id.clone(), result_text))?;
+            }
+        }
+
+        let _ = tx.send(EngineEvent::TurnComplete {
+            est_tokens: self.estimated_total_tokens(),
+        });
+        Ok(final_reply)
+    }
+
+    async fn dispatch_crew(&self, args: &Value, tx: &UnboundedSender<EngineEvent>) -> String {
+        let role_str = args
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let instruction = args
+            .get("instruction")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let files: Vec<String> = args
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let Some(persona) = Persona::from_role(role_str) else {
+            return format!("Crew error: unknown role {role_str:?}");
+        };
+        if persona == Persona::Alice {
+            return "Crew error: Alice cannot call herself as a crew member".into();
+        }
+
+        if persona == Persona::Cheshire {
+            if let Err(e) = tools::validate_cheshire_files(&files) {
+                return format!("Crew firewall error: {e}");
+            }
+        }
+
+        let role_file = self
+            .workspace_root
+            .join("studio")
+            .join("crew")
+            .join(format!("{}.md", persona.as_str()));
+        let role_prompt = match fs::read_to_string(&role_file) {
+            Ok(s) => s,
+            Err(e) => return format!("Crew error: missing {}: {e}", role_file.display()),
+        };
+
+        let mut user_payload = String::new();
+        user_payload.push_str(instruction);
+        for f in &files {
+            match tools::resolve_safe_path(&self.workspace_root, f)
+                .and_then(|p| fs::read_to_string(&p).with_context(|| format!("failed reading {f}")))
+            {
+                Ok(body) => {
+                    user_payload.push_str(&format!("\n\n--- FILE: {f} ---\n{body}\n--- END FILE ---"));
+                }
+                Err(e) => return format!("Crew error reading {f}: {e}"),
+            }
+        }
+
+        let pcfg = self.config.persona(persona);
+        let detail = if files.is_empty() {
+            first_line_preview(instruction, 70)
+        } else {
+            format!("{} ({})", files.join(", "), first_line_preview(instruction, 45))
+        };
+        let _ = tx.send(EngineEvent::CrewStart {
+            role: persona.display_name().into(),
+            model: pcfg.model.clone(),
+            detail,
+        });
+
+        let req = ChatRequest {
+            model: pcfg.model.clone(),
+            messages: vec![Message::system(role_prompt), Message::user(user_payload)],
+            tools: Vec::new(),
+            temperature: pcfg.temperature,
+            max_tokens: pcfg.max_tokens,
+        };
+
+        match self.client.chat_once(&req).await {
+            Ok(resp) => {
+                let preview = first_line_preview(&resp.content, 110);
+                let _ = tx.send(EngineEvent::CrewDone {
+                    role: persona.display_name().into(),
+                    summary: preview,
+                });
+                if persona == Persona::Caterpillar {
+                    format!(
+                        "{}\n\n[Harness reminder: actually persist Caterpillar's Timeline.md and State.md updates using write_file before replying to the user.]",
+                        resp.content
+                    )
+                } else {
+                    resp.content
+                }
+            }
+            Err(e) => {
+                let err = format!("Crew call failed: {e}");
+                let _ = tx.send(EngineEvent::CrewDone {
+                    role: persona.display_name().into(),
+                    summary: err.clone(),
+                });
+                err
+            }
+        }
+    }
+
+    pub async fn compact_now(&mut self, tx: UnboundedSender<EngineEvent>) -> Result<()> {
+        let before = self.session.messages.len();
+        if before <= 4 {
+            return Ok(());
+        }
+
+        let keep_count = 4usize.min(before);
+        let split_at = before - keep_count;
+        let older = &self.session.messages[..split_at];
+        let keep_tail = self.session.messages[split_at..].to_vec();
+
+        let mut transcript = String::new();
+        for m in older {
+            if let Some(c) = &m.content {
+                let snippet: String = c.chars().take(600).collect();
+                transcript.push_str(&format!("[{}]: {}\n\n", m.role, snippet));
+            }
+        }
+
+        let pcfg = self.config.persona(Persona::Caterpillar);
+        let req = ChatRequest {
+            model: pcfg.model.clone(),
+            messages: vec![
+                Message::system(
+                    "Summarize this earlier fiction-workshop conversation in 6-10 concise bullet points. \
+                     Focus on active book title, creative decisions, open ideas, and pending next steps. \
+                     Do not invent facts; durable canon already lives in Bible.md, State.md, and Timeline.md.",
+                ),
+                Message::user(transcript),
+            ],
+            tools: Vec::new(),
+            temperature: 0.1,
+            max_tokens: 800,
+        };
+
+        let summary = self
+            .client
+            .chat_once(&req)
+            .await
+            .map(|r| r.content)
+            .unwrap_or_else(|_| "Earlier workshop turns compacted; check Books/<Book>/State.md and Bible.md.".into());
+
+        self.session.replace_with_compacted(summary, keep_tail)?;
+        let est = self.estimated_total_tokens();
+        let _ = tx.send(EngineEvent::Compacted {
+            before_messages: before,
+            after_messages: self.session.messages.len(),
+            est_tokens: est,
+        });
+        Ok(())
+    }
+}
+
+fn build_alice_system_prompt(root: &PathBuf) -> Result<String> {
+    let agents_path = root.join("AGENTS.md");
+    if !agents_path.exists() {
+        bail!(
+            "AGENTS.md not found in workspace root {}. Run alice-studio from your alice-studio repository.",
+            root.display()
+        );
+    }
+    let agents = fs::read_to_string(&agents_path)?;
+    let craft = fs::read_to_string(root.join("studio").join("craft.md")).unwrap_or_default();
+    Ok(format!(
+        "{agents}\n\n---\n\n{craft}\n\n---\n\n\
+         ## Harness Notes\n\
+         - Use your file tools (`list_files`, `read_file`, `write_file`, `edit_file`) to manage `Books/<Book>/`.\n\
+         - Use `run_lint` after writing or revising any chapter.\n\
+         - Use `call_crew` to dispatch `cheshire` (chapter prose ONLY — firewall enforced), `caterpillar`, and `white-rabbit`.\n"
+    ))
+}
+
+/// Keeps the last 6 messages verbatim and trims huge older tool results (like full file reads)
+/// into short stubs so context stays lean without losing conversational continuity.
+fn prune_old_tool_payloads(messages: &[Message]) -> Vec<Message> {
+    let len = messages.len();
+    let keep_full_from = len.saturating_sub(6);
+    messages
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            if idx < keep_full_from && m.role == "tool" {
+                if let Some(c) = &m.content {
+                    if c.len() > 400 {
+                        let preview = first_line_preview(c, 160);
+                        let mut stub = m.clone();
+                        stub.content = Some(format!(
+                            "[pruned earlier tool output ({} chars): {preview}]",
+                            c.len()
+                        ));
+                        return stub;
+                    }
+                }
+            }
+            m.clone()
+        })
+        .collect()
+}
+
+fn summarize_tool_call(name: &str, args: &Value) -> String {
+    match name {
+        "read_file" | "write_file" | "edit_file" | "list_files" | "run_lint" => args
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or(".")
+            .to_string(),
+        _ => first_line_preview(&args.to_string(), 60),
+    }
+}
+
+fn first_line_preview(s: &str, max_chars: usize) -> String {
+    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let mut out: String = line.chars().take(max_chars).collect();
+    if line.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
+}

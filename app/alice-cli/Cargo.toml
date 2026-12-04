@@ -1,0 +1,18 @@
+[package]
+name = "alice-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "alice-studio"
+path = "src/main.rs"
+
+[dependencies]
+alice-core = { path = "../alice-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+inquire = "0.7"
+owo-colors = "4"
+rustyline = "14"
+tokio = { version = "1", features = ["full"] }
