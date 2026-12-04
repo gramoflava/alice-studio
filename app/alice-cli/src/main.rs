@@ -549,11 +549,17 @@ async fn run_setup() -> Result<Config> {
         .with_default(default_ctx)
         .prompt()?;
 
+    let default_samples = existing.as_ref().map(|c| c.show_samples).unwrap_or(true);
+    let show_samples = Confirm::new("Show shipped sample books & voices?")
+        .with_default(default_samples)
+        .prompt()?;
+
     let cfg = Config {
         endpoint: endpoint.trim_end_matches('/').to_string(),
         api_key,
         context_window,
         compact_ratio: 0.65,
+        show_samples,
         personas: PersonasConfig {
             alice: PersonaConfig {
                 model: alice_model,

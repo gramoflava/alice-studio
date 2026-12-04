@@ -192,6 +192,8 @@ struct SaveConfigInput {
     #[serde(default)]
     api_key: String,
     context_window: usize,
+    #[serde(default = "default_true")]
+    show_samples: bool,
     alice_model: String,
     cheshire_model: String,
     caterpillar_model: String,
@@ -200,12 +202,17 @@ struct SaveConfigInput {
     seven_model: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize)]
 struct ConfigView {
     configured: bool,
     endpoint: String,
     has_api_key: bool,
     context_window: usize,
+    show_samples: bool,
     alice_model: String,
     cheshire_model: String,
     caterpillar_model: String,
@@ -336,6 +343,11 @@ async fn serve_gramof_tools_js() -> Response {
 }
 
 async fn api_list_books(State(state): State<Arc<AppState>>) -> Json<Vec<BookSummary>> {
+    let show_samples = Config::load()
+        .ok()
+        .flatten()
+        .map(|c| c.show_samples)
+        .unwrap_or(true);
     let books_dir = state.workspace.join("Books");
     let ch_re = Regex::new(r"^(\d+)\s*-\s*(.+)\.md$").unwrap();
     let mut out = Vec::new();
@@ -347,6 +359,9 @@ async fn api_list_books(State(state): State<Arc<AppState>>) -> Json<Vec<BookSumm
             }
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
+                continue;
+            }
+            if !show_samples && alice_core::config::is_sample_book(&name) {
                 continue;
             }
             let mut chapters = 0usize;
@@ -503,6 +518,7 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
             endpoint: cfg.endpoint.clone(),
             has_api_key: !cfg.api_key.is_empty(),
             context_window: cfg.context_window,
+            show_samples: cfg.show_samples,
             alice_model: cfg.persona(Persona::Alice).model.clone(),
             cheshire_model: cfg.persona(Persona::Cheshire).model.clone(),
             caterpillar_model: cfg.persona(Persona::Caterpillar).model.clone(),
@@ -518,6 +534,7 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
             endpoint: "http://127.0.0.1:1114/v1".into(),
             has_api_key: false,
             context_window: 64_000,
+            show_samples: true,
             alice_model: String::new(),
             cheshire_model: String::new(),
             caterpillar_model: String::new(),
@@ -566,6 +583,7 @@ async fn api_save_config(
         api_key,
         context_window: input.context_window.max(4096),
         compact_ratio: 0.65,
+        show_samples: input.show_samples,
         personas: PersonasConfig {
             alice: PersonaConfig {
                 model: input.alice_model,
@@ -952,11 +970,20 @@ async fn api_list_voices(
         "custom/voices",
         "personal",
     );
-    let system = scan_voices_dir(
-        &state.workspace.join("studio").join("voices"),
-        "studio/voices",
-        "system",
-    );
+    let show_samples = Config::load()
+        .ok()
+        .flatten()
+        .map(|c| c.show_samples)
+        .unwrap_or(true);
+    let system = if show_samples {
+        scan_voices_dir(
+            &state.workspace.join("studio").join("voices"),
+            "studio/voices",
+            "system",
+        )
+    } else {
+        Vec::new()
+    };
     Json(VoicesCatalog {
         book,
         personal,

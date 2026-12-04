@@ -315,6 +315,11 @@
     <div class="field"><label for="cfgRabbit">White Rabbit <span class="field__key">research</span></label><input class="input" type="text" id="cfgRabbit" list="modelChoices" /></div>
     <div class="field"><label for="cfgSeven">Seven <span class="field__key">image prompts</span></label><input class="input" type="text" id="cfgSeven" list="modelChoices" /></div>
     <div class="field"><label for="cfgCtx">Context Window Budget <span class="field__key">tokens</span></label><input class="input" type="number" id="cfgCtx" value="64000" /></div>
+    <label class="switch">
+      <input type="checkbox" id="cfgShowSamples" checked />
+      <span class="switch__track"></span>
+      <span class="switch__label">Show sample books &amp; voices</span>
+    </label>
     <datalist id="modelChoices"></datalist>
     <div class="hint" id="cfgStatus"></div>
   </div>
@@ -462,7 +467,22 @@ async function loadBooks(keepSelection = false) {
     opt.textContent = `${b.name} (${b.chapters} ch)`;
     sel.appendChild(opt);
   }
-  if (!state.books.length) return;
+  if (!state.books.length) {
+    state.activeBook = null;
+    state.bookDetail = null;
+    state.activeFile = null;
+    $('chapterList').innerHTML = '';
+    $('metaList').innerHTML = '';
+    $('metaAcc').style.display = 'none';
+    $('chCountBadge').textContent = '0';
+    $('statWords').textContent = '0';
+    $('statChapters').textContent = '0';
+    $('readerMeta').style.display = 'none';
+    $('readerNav').style.display = 'none';
+    $('readerContent').innerHTML = '<div class="alice-empty">Clean slate — tell Alice what book you want to spark.</div>';
+    await loadVoices();
+    return;
+  }
   const target = (keepSelection && state.activeBook && state.books.some(b => b.name === state.activeBook))
     ? state.activeBook
     : state.books[0].name;
@@ -918,6 +938,7 @@ function openSettings() {
   $('cfgRabbit').value = c.white_rabbit_model || '';
   $('cfgSeven').value = c.seven_model || c.alice_model || '';
   $('cfgCtx').value = c.context_window || 64000;
+  $('cfgShowSamples').checked = c.show_samples !== false;
   $('cfgStatus').textContent = '';
   $('settingsModal').showModal();
 }
@@ -1171,6 +1192,7 @@ $('saveSettingsBtn').onclick = async () => {
       endpoint: $('cfgEndpoint').value,
       api_key: $('cfgKey').value,
       context_window: parseInt($('cfgCtx').value, 10) || 64000,
+      show_samples: $('cfgShowSamples').checked,
       alice_model: $('cfgAlice').value,
       cheshire_model: $('cfgCheshire').value,
       caterpillar_model: $('cfgCaterpillar').value,
@@ -1182,6 +1204,7 @@ $('saveSettingsBtn').onclick = async () => {
   $('settingsModal').close();
   showToast('Configuration saved');
   await loadConfig();
+  await loadBooks(true);
 };
 
 loadConfig();

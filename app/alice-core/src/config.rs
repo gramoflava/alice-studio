@@ -65,6 +65,21 @@ pub struct PersonasConfig {
     pub seven: Option<PersonaConfig>,
 }
 
+pub const SAMPLE_BOOKS: &[&str] = &[
+    "A Sky Made of Nerves",
+    "An Atlas of Absences",
+    "Bee",
+    "The Quiet Helm",
+    "The Salt Clock",
+    "The Winter Relay",
+];
+
+pub fn is_sample_book(name: &str) -> bool {
+    SAMPLE_BOOKS
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(name.trim()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub endpoint: String,
@@ -74,6 +89,8 @@ pub struct Config {
     pub context_window: usize,
     #[serde(default = "default_compact_ratio")]
     pub compact_ratio: f32,
+    #[serde(default = "default_show_samples")]
+    pub show_samples: bool,
     pub personas: PersonasConfig,
 }
 
@@ -83,6 +100,10 @@ fn default_context_window() -> usize {
 
 fn default_compact_ratio() -> f32 {
     0.65
+}
+
+fn default_show_samples() -> bool {
+    true
 }
 
 impl Config {
