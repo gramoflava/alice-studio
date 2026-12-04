@@ -1,4 +1,4 @@
-use alice_core::{custom, lint};
+use alice_core::{custom, lint, ops};
 use alice_core::{
     Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig, PersonasConfig,
     Session,
@@ -73,6 +73,45 @@ enum Cmd {
     },
     /// List saved chat sessions
     Sessions,
+    /// Ask Seven to generate a canon-accurate image prompt + Markdown insert for a passage
+    ImagePrompt {
+        /// Book name under Books/
+        book: String,
+        /// Passage text (or pass --file to read a passage from a file)
+        #[arg(long)]
+        text: Option<String>,
+        /// Optional file to read passage from
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Optional framing/mood note
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Attach a local image into Books/<book>/images/ and print the Markdown insert
+    AttachImage {
+        book: String,
+        image: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Generate a 2–3 paragraph prose sample using a voice file
+    VoiceSample {
+        voice_file: PathBuf,
+        #[arg(
+            long,
+            default_value = "A traveler steps off a night train into an unfamiliar harbor town during light rain."
+        )]
+        prompt: String,
+    },
+    /// Extract a reusable voice pack from a reference prose file
+    VoiceExtract {
+        source_file: PathBuf,
+        #[arg(long, default_value = "Extracted Voice")]
+        name: String,
+        /// Optional output path (prints to stdout if omitted)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -329,6 +368,72 @@ async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::ImagePrompt {
+            book,
+            text,
+            file,
+            note,
+        } => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let cfg = Config::load()?
+                .ok_or_else(|| anyhow::anyhow!("No config found; run `alice-studio --setup`."))?;
+            let passage = match (text, file) {
+                (Some(t), _) => t,
+                (None, Some(f)) => std::fs::read_to_string(&f)?,
+                (None, None) => bail!("Provide --text \"...\" or --file <path>"),
+            };
+            let out =
+                ops::generate_image_prompt(&workspace, &cfg, Some(&book), &passage, note.as_deref())
+                    .await?;
+            println!("{out}");
+            Ok(())
+        }
+        Cmd::AttachImage { book, image, name } => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let (ws_rel, book_rel) =
+                ops::attach_image_file(&workspace, &book, &image, name.as_deref())?;
+            println!("Saved: {ws_rel}");
+            println!("Markdown: ![caption]({book_rel})");
+            Ok(())
+        }
+        Cmd::VoiceSample { voice_file, prompt } => {
+            let workspace = match root_arg {
+                Some(r) => r,
+                None => find_workspace_root(&std::env::current_dir()?)?,
+            };
+            let cfg = Config::load()?
+                .ok_or_else(|| anyhow::anyhow!("No config found; run `alice-studio --setup`."))?;
+            let rules = std::fs::read_to_string(&voice_file)?;
+            let sample = ops::generate_voice_sample(&workspace, &cfg, &rules, &prompt).await?;
+            println!("{sample}");
+            Ok(())
+        }
+        Cmd::VoiceExtract {
+            source_file,
+            name,
+            out,
+        } => {
+            let cfg = Config::load()?
+                .ok_or_else(|| anyhow::anyhow!("No config found; run `alice-studio --setup`."))?;
+            let src = std::fs::read_to_string(&source_file)?;
+            let pack = ops::extract_voice_from_text(&cfg, &src, &name).await?;
+            if let Some(p) = out {
+                if let Some(parent) = p.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&p, &pack)?;
+                println!("Extracted voice saved to {}", p.display());
+            } else {
+                println!("{pack}");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -431,6 +536,13 @@ async fn run_setup() -> Result<Config> {
             .map(|c| c.personas.white_rabbit.model.as_str())
             .or(Some(alice_model.as_str())),
     )?;
+    let seven_model = pick_model(
+        "Model for Seven (visual scene & image prompts):",
+        existing
+            .as_ref()
+            .and_then(|c| c.personas.seven.as_ref().map(|p| p.model.as_str()))
+            .or(Some(alice_model.as_str())),
+    )?;
 
     let default_ctx = existing.as_ref().map(|c| c.context_window).unwrap_or(64_000);
     let context_window: usize = CustomType::new("Context window budget (tokens, for auto-compaction):")
@@ -463,6 +575,11 @@ async fn run_setup() -> Result<Config> {
                 temperature: 0.2,
                 max_tokens: 1536,
             },
+            seven: Some(PersonaConfig {
+                model: seven_model,
+                temperature: 0.7,
+                max_tokens: 1536,
+            }),
         },
     };
 
@@ -651,6 +768,7 @@ fn print_persona_summary(cfg: &Config) {
         Persona::Cheshire,
         Persona::Caterpillar,
         Persona::WhiteRabbit,
+        Persona::Seven,
     ] {
         let pc = cfg.persona(p);
         println!(

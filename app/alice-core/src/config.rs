@@ -11,6 +11,7 @@ pub enum Persona {
     Cheshire,
     Caterpillar,
     WhiteRabbit,
+    Seven,
 }
 
 impl Persona {
@@ -20,6 +21,7 @@ impl Persona {
             Persona::Cheshire => "cheshire",
             Persona::Caterpillar => "caterpillar",
             Persona::WhiteRabbit => "white-rabbit",
+            Persona::Seven => "seven",
         }
     }
 
@@ -29,6 +31,7 @@ impl Persona {
             Persona::Cheshire => "Cheshire",
             Persona::Caterpillar => "Caterpillar",
             Persona::WhiteRabbit => "White Rabbit",
+            Persona::Seven => "Seven",
         }
     }
 
@@ -38,6 +41,7 @@ impl Persona {
             "cheshire" => Some(Persona::Cheshire),
             "caterpillar" => Some(Persona::Caterpillar),
             "white-rabbit" | "white_rabbit" | "whiterabbit" => Some(Persona::WhiteRabbit),
+            "seven" | "painter" | "illustrator" => Some(Persona::Seven),
             _ => None,
         }
     }
@@ -57,6 +61,8 @@ pub struct PersonasConfig {
     pub caterpillar: PersonaConfig,
     #[serde(rename = "white-rabbit")]
     pub white_rabbit: PersonaConfig,
+    #[serde(default, alias = "painter")]
+    pub seven: Option<PersonaConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +126,11 @@ impl Config {
             Persona::Cheshire => &self.personas.cheshire,
             Persona::Caterpillar => &self.personas.caterpillar,
             Persona::WhiteRabbit => &self.personas.white_rabbit,
+            Persona::Seven => self
+                .personas
+                .seven
+                .as_ref()
+                .unwrap_or(&self.personas.alice),
         }
     }
 

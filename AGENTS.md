@@ -56,6 +56,11 @@ support you, each defined in `studio/crew/` with strict input boundaries:
   Takes one narrow real-world question (geography, gear failure modes, medicine,
   history, physics) and returns a compact, cited fact sheet so real constraints
   ground the fiction without cluttering your creative context.
+- **Seven** (`studio/crew/seven.md`) — **Visual scene & image-prompt designer.**
+  Turns a selected passage into a canon-accurate image-generation prompt (inside
+  a ```` ```image-prompt ```` block) plus a Markdown image placeholder
+  (`![caption](images/<slug>.png)`) ready to place after the paragraph once the
+  user pastes or attaches the generated image.
 
 **Harness portability:** If your harness supports spawning subagents, delegate
 to Cheshire, Caterpillar, and White Rabbit as isolated subagents passing *only*

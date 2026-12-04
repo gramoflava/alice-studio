@@ -32,6 +32,9 @@ You talk to **Alice** — your ghostwriter and creative partner.
      consequence automatically.
    - **White Rabbit** (on demand) verifies narrow real-world facts so physical
      and technical constraints feel real.
+   - **Seven** (on demand) turns a selected passage into a canon-accurate
+     image-generation prompt plus a Markdown image placeholder ready to insert
+     after the paragraph.
 4. **Read or keep rolling** — Go read the chapter on disk, ask for targeted
    revisions, or jump straight into workshopping the next chapter while Alice
    keeps the whole book cohesive.
@@ -115,15 +118,19 @@ This opens a single unified workspace in your browser on
   promote back to `custom/voices/`, and toggle them as `@voice:<slug>` chat
   skills for multi-voice passages or system-report inserts), book stats, and
   one-click `.md` export.
-- **Center reading view:** Editorial serif reader (paper/night theme toggle),
-  inline lint badge, and previous/next chapter navigation — auto-refreshes when
-  Alice writes or edits a chapter.
+- **Center reading & editing view:** Editorial serif reader (paper/night theme
+  toggle), Telegra.ph-style distraction-free **Edit** mode (`Cmd/Ctrl+S`),
+  inline image rendering, clickable lint badge, text selection bar (**@ Quote
+  to Alice** or **🎨 Image prompt (Seven)**), **🎛 Voice Builder** popup
+  (edit rules, upload reference prose to extract a voice, regenerate 2–3 sample
+  paragraphs), and previous/next chapter navigation.
 - **Right collapsible sidebar:** Streaming chat with Alice, live active-persona
-  & subagent activity (`Alice`, `Cheshire`, `Caterpillar`, `White Rabbit`),
-  context token meter, `/compact`, and an in-UI **⚙ Setup** modal to configure
-  your endpoint and assign models per persona.
+  & subagent activity (`Alice`, `Cheshire`, `Caterpillar`, `White Rabbit`,
+  `Seven`), 1-click **Copy** buttons on prompt blocks, clipboard image paste
+  (`Cmd/Ctrl+V`) / `📎` upload into `Books/<Book>/images/`, context token
+  meter, `/compact`, and an in-UI **⚙ Setup** modal.
 
-### Or use the terminal CLI
+### Or use the terminal CLI (100% parity for agents & scripts)
 
 ```sh
 # Start a terminal workshop session with Alice (or --last / --resume <id>)
@@ -134,6 +141,12 @@ This opens a single unified workspace in your browser on
 
 # Single-turn / scripted prompt (combinable with --last)
 ./alice-studio --last -p "status"
+
+# CLI parity commands (every UI action is also scriptable by an agent)
+./alice-studio image-prompt "The Quiet Helm" --text "selected passage..."
+./alice-studio attach-image "The Quiet Helm" ./scene.png
+./alice-studio voice-sample studio/voices/system-report.md --prompt "Airlock fault."
+./alice-studio voice-extract ./reference.md --name my-voice --out custom/voices/my-voice.md
 ```
 
 What the runner provides:

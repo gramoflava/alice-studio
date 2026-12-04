@@ -88,11 +88,11 @@ pub fn alice_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "call_crew",
-                "description": "Dispatch an isolated crew member with a fresh, unpoisoned context window. Roles: 'cheshire' (unbiased cold-reader; ONLY chapter prose files allowed — Bible/State/Timeline are blocked by firewall), 'caterpillar' (continuity keeper; pass Bible.md, State.md, Timeline.md, and chapter file), 'white-rabbit' (narrow real-world fact scout; no files required).",
+                "description": "Dispatch an isolated crew member with a fresh, unpoisoned context window. Roles: 'cheshire' (unbiased cold-reader; ONLY chapter prose files allowed — Bible/State/Timeline are blocked by firewall), 'caterpillar' (continuity keeper; pass Bible.md, State.md, Timeline.md, and chapter file), 'white-rabbit' (narrow real-world fact scout; no files required), 'seven' (visual scene & image-prompt designer; pass Bible.md, State.md, and the selected passage in instruction).",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "role": { "type": "string", "enum": ["cheshire", "caterpillar", "white-rabbit"] },
+                        "role": { "type": "string", "enum": ["cheshire", "caterpillar", "white-rabbit", "seven"] },
                         "instruction": { "type": "string", "description": "Task or question for the crew member" },
                         "files": {
                             "type": "array",

@@ -421,7 +421,7 @@ fn build_alice_system_prompt(root: &PathBuf, custom: &CustomLayer) -> Result<Str
          ## Harness Notes\n\
          - Use your file tools (`list_files`, `read_file`, `write_file`, `edit_file`) to manage `Books/<Book>/`.\n\
          - Use `run_lint` after writing or revising any chapter (respects `custom/studio.toml` thresholds automatically).\n\
-         - Use `call_crew` to dispatch `cheshire` (chapter prose ONLY — firewall enforced), `caterpillar`, and `white-rabbit`.\n",
+         - Use `call_crew` to dispatch `cheshire` (chapter prose ONLY — firewall enforced), `caterpillar`, `white-rabbit`, and `seven` (for image-generation prompts).\n",
     );
     Ok(prompt)
 }

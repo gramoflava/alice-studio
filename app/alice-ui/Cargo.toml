@@ -8,6 +8,7 @@ license.workspace = true
 alice-core = { path = "../alice-core" }
 anyhow = "1"
 axum = "0.8"
+base64 = "0.22"
 futures-util = "0.3"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

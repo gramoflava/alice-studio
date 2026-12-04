@@ -251,10 +251,60 @@
     background: var(--crew-bg); border-color: var(--crew-ink); color: var(--crew-ink);
   }
   textarea.voice-editor {
-    width: 100%; min-height: 360px; padding: 14px; border-radius: 8px;
+    width: 100%; min-height: 460px; padding: 14px; border-radius: 8px;
     border: 1px solid var(--border); background: var(--sidebar); color: var(--ink);
-    font-family: var(--mono); font-size: 13.5px; line-height: 1.6; resize: vertical;
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.65; resize: vertical;
   }
+  textarea.prose-editor {
+    width: 100%; min-height: 62vh; padding: 6px 2px; border: none; outline: none;
+    background: transparent; color: var(--ink); font-family: var(--serif);
+    font-size: 18.5px; line-height: 1.8; resize: none;
+  }
+  .prose figure { margin: 24px 0; text-align: center; }
+  .prose figure img {
+    max-width: 100%; border-radius: 8px; border: 1px solid var(--border);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+  }
+  .prose figcaption { font-family: var(--sans); font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .code-card {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; background: var(--bg);
+  }
+  .code-card-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 4px 10px; background: var(--sidebar); border-bottom: 1px solid var(--border);
+    font-size: 11px; color: var(--muted); font-family: var(--mono);
+  }
+  .code-card pre {
+    margin: 0; padding: 10px 12px; white-space: pre-wrap; word-break: break-word;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.5; color: var(--ink);
+  }
+  .sel-toolbar {
+    position: fixed; z-index: 40; display: none; gap: 5px; align-items: center;
+    padding: 5px 7px; border-radius: 9px; background: var(--ink); color: var(--paper);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+  }
+  .sel-toolbar.open { display: flex; }
+  .sel-toolbar button {
+    border: none; background: transparent; color: inherit; cursor: pointer;
+    padding: 4px 8px; border-radius: 6px; font-size: 12px; font-family: var(--sans);
+  }
+  .sel-toolbar button:hover { background: rgba(255,255,255,0.16); }
+  .sel-pill {
+    font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+    background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent);
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  }
+  .sel-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+  .sel-pill button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0; font-size: 13px; }
+  .vb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 440px; }
+  .vb-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .vb-output {
+    flex: 1; overflow-y: auto; padding: 18px 20px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg);
+    font-family: var(--serif); font-size: 16.5px; line-height: 1.75; color: var(--ink);
+  }
+  .vb-output p { margin: 0 0 0.9em; }
   .lib-row {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
@@ -359,15 +409,16 @@
           <span>·</span>
           <span id="readerWords"></span>
           <span class="lint-badge ok" id="lintBadge" style="display:none;"></span>
-          <span id="voiceActions" style="display:none;margin-left:auto;gap:6px;align-items:center;">
-            <button class="btn" id="attachVoiceBtn" style="padding:3px 8px;font-size:11.5px;">@ Use as skill</button>
-            <button class="btn" id="editVoiceBtn" style="padding:3px 8px;font-size:11.5px;">Edit</button>
-            <button class="btn primary" id="saveVoiceBtn" style="padding:3px 8px;font-size:11.5px;display:none;">Save</button>
-            <button class="btn" id="promoteVoiceBtn" style="padding:3px 8px;font-size:11.5px;">★ Save to Personal</button>
+          <span id="fileActions" style="margin-left:auto;display:inline-flex;gap:6px;align-items:center;">
+            <button class="btn" id="openBuilderBtn" style="padding:3px 8px;font-size:11.5px;display:none;">🎛 Voice Builder</button>
+            <button class="btn" id="attachVoiceBtn" style="padding:3px 8px;font-size:11.5px;display:none;">@ Use as skill</button>
+            <button class="btn" id="promoteVoiceBtn" style="padding:3px 8px;font-size:11.5px;display:none;">★ Save to Personal</button>
+            <button class="btn" id="editFileBtn" style="padding:3px 8px;font-size:11.5px;">Edit</button>
+            <button class="btn primary" id="saveFileBtn" style="padding:3px 8px;font-size:11.5px;display:none;">Save</button>
           </span>
         </div>
         <div class="lint-panel" id="lintPanel"></div>
-        <textarea class="voice-editor" id="voiceEditor" style="display:none;"></textarea>
+        <textarea class="prose-editor" id="fileEditor" style="display:none;"></textarea>
         <article class="prose" id="readerContent">
           <div class="empty-state">Select a book from the left sidebar — or ask Alice to spark a new one.</div>
         </article>
@@ -402,6 +453,7 @@
       </div>
 
       <div class="chat-compose">
+        <div class="chips" id="activeAttachmentsBar" style="display:none;"></div>
         <div class="chips" id="activeVoiceBar" style="display:none;"></div>
         <div class="chips">
           <span class="chip" data-prompt="Where does this book stand right now? Summarize State.md.">Status</span>
@@ -409,11 +461,51 @@
           <span class="chip" data-prompt="Ask Cheshire for an unbiased cold-read of the chapter I have open.">Cheshire cold-read</span>
         </div>
         <div class="compose-row">
-          <textarea id="chatInput" rows="2" placeholder="Talk to Alice… (tip: @voice:slug or attach a voice from the left)"></textarea>
+          <input type="file" id="imageFileInput" accept="image/*" style="display:none;" />
+          <button class="btn" id="attachImgBtn" title="Attach image (or paste directly with Cmd/Ctrl+V)" style="height:42px;padding:0 10px;">📎</button>
+          <textarea id="chatInput" rows="2" placeholder="Talk to Alice… (@voice:slug, select text to quote, or paste an image)"></textarea>
           <button class="btn primary" id="sendBtn" style="height:42px;padding:0 14px;">Send</button>
         </div>
       </div>
     </aside>
+  </div>
+</div>
+
+<!-- Floating Selection Toolbar -->
+<div class="sel-toolbar" id="selToolbar">
+  <button id="selQuoteBtn">@ Quote to Alice</button>
+  <button id="selPaintBtn">🎨 Image prompt (Seven)</button>
+</div>
+
+<!-- Voice Builder Modal -->
+<div class="modal-backdrop" id="voiceBuilderModal">
+  <div class="modal" style="width:940px;max-width:95vw;max-height:90vh;display:flex;flex-direction:column;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;">Voice Builder <span id="vbTitle" style="font-size:15px;color:var(--muted);font-family:var(--mono);"></span></h2>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="file" id="vbUploadInput" accept=".md,.txt" style="display:none;" />
+        <button class="btn" id="vbUploadBtn">↑ Extract from file</button>
+        <button class="btn" id="vbPromoteBtn">★ Save to Personal</button>
+        <button class="btn primary" id="vbSaveBtn">Save Voice</button>
+        <button class="btn" id="vbCloseBtn">Close</button>
+      </div>
+    </div>
+    <div class="vb-grid" style="flex:1;min-height:0;">
+      <div class="vb-col">
+        <div class="side-label">Voice Rules / Prompt</div>
+        <textarea class="voice-editor" id="vbRules" style="min-height:260px;flex:1;"></textarea>
+        <div class="side-label" style="margin-top:4px;">Sample Scene Prompt</div>
+        <textarea class="voice-editor" id="vbSamplePrompt" style="min-height:76px;flex:0 0 76px;">A traveler steps off a night train into an unfamiliar harbor town during light rain, carrying a battered brass case.</textarea>
+      </div>
+      <div class="vb-col">
+        <div class="side-label">
+          <span>Live Sample Output</span>
+          <button class="btn primary" id="vbRegenBtn" style="padding:3px 10px;font-size:11.5px;">↻ Regenerate Sample</button>
+        </div>
+        <div class="vb-output" id="vbOutput"><span style="color:var(--muted);">Click <strong>↻ Regenerate Sample</strong> to test this voice on the scene prompt.</span></div>
+        <div id="vbStatus" style="font-size:12px;color:var(--muted);min-height:18px;"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -458,6 +550,7 @@
     <div class="field"><label>Cheshire (Unbiased Cold-Reader)</label><input id="cfgCheshire" list="modelChoices" /></div>
     <div class="field"><label>Caterpillar (Continuity &amp; State)</label><input id="cfgCaterpillar" list="modelChoices" /></div>
     <div class="field"><label>White Rabbit (Fact Scout)</label><input id="cfgRabbit" list="modelChoices" /></div>
+    <div class="field"><label>Seven (Image Prompts)</label><input id="cfgSeven" list="modelChoices" /></div>
     <div class="field"><label>Context Window Budget (tokens)</label><input id="cfgCtx" type="number" value="64000" /></div>
     <datalist id="modelChoices"></datalist>
     <div id="cfgStatus" style="font-size:12px;color:var(--muted);min-height:18px;"></div>
@@ -477,9 +570,11 @@ const state = {
   activeIsMeta: false,
   activeVoice: null,
   activeFileRaw: '',
-  editingVoice: false,
+  editingFile: false,
   voicesCatalog: { book: [], personal: [], system: [] },
   activeVoices: [],
+  selection: null,       // { path, text }
+  attachedImages: [],    // [ "images/scene-....png" ]
   config: null,
   busy: false,
 };
@@ -490,9 +585,18 @@ function escapeHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-function renderMarkdown(md) {
+window.copyCodeBlock = (btn) => {
+  const pre = btn.closest('.code-card')?.querySelector('pre');
+  if (!pre) return;
+  navigator.clipboard.writeText(pre.textContent || '');
+  const prev = btn.textContent;
+  btn.textContent = '✓ Copied';
+  setTimeout(() => { btn.textContent = prev; }, 1400);
+};
+
+function renderMarkdown(md, bookName = null) {
   const lines = md.replace(/\r\n/g, '\n').split('\n');
-  let html = '', inUl = false, para = [];
+  let html = '', inUl = false, inCode = false, codeLang = '', codeBuf = [], para = [];
   const flushPara = () => {
     if (!para.length) return;
     html += '<p>' + inlineMd(para.join(' ')) + '</p>';
@@ -505,20 +609,50 @@ function renderMarkdown(md) {
     .replace(/`([^`]+)`/g, '<code style="font-family:var(--mono);font-size:0.88em">$1</code>');
 
   for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) { flushPara(); closeUl(); continue; }
-    if (line === '---' || line === '***') { flushPara(); closeUl(); html += '<hr/>'; continue; }
-    if (line.startsWith('### ')) { flushPara(); closeUl(); html += '<h3>' + inlineMd(line.slice(4)) + '</h3>'; continue; }
-    if (line.startsWith('## ')) { flushPara(); closeUl(); html += '<h2>' + inlineMd(line.slice(3)) + '</h2>'; continue; }
-    if (line.startsWith('# ')) { flushPara(); closeUl(); html += '<h1>' + inlineMd(line.slice(2)) + '</h1>'; continue; }
-    if (line.startsWith('- ') || line.startsWith('* ')) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('```')) {
+      flushPara(); closeUl();
+      if (!inCode) {
+        inCode = true;
+        codeLang = trimmed.slice(3).trim() || 'text';
+        codeBuf = [];
+      } else {
+        inCode = false;
+        const label = escapeHtml(codeLang);
+        html += `<div class="code-card"><div class="code-card-head"><span>${label}</span><button class="btn" style="padding:1px 8px;font-size:11px;" onclick="copyCodeBlock(this)">Copy</button></div><pre>${escapeHtml(codeBuf.join('\n'))}</pre></div>`;
+        codeBuf = [];
+      }
+      continue;
+    }
+    if (inCode) { codeBuf.push(raw); continue; }
+    if (!trimmed) { flushPara(); closeUl(); continue; }
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      flushPara(); closeUl();
+      const alt = escapeHtml(imgMatch[1]);
+      let src = imgMatch[2].trim();
+      if (!/^https?:\/\//i.test(src) && !src.startsWith('/api/')) {
+        const fullRel = (bookName && !src.startsWith('Books/')) ? `Books/${bookName}/${src}` : src;
+        src = '/api/asset?path=' + encodeURIComponent(fullRel);
+      }
+      html += `<figure><img src="${src}" alt="${alt}" />${alt ? `<figcaption>${alt}</figcaption>` : ''}</figure>`;
+      continue;
+    }
+    if (trimmed === '---' || trimmed === '***') { flushPara(); closeUl(); html += '<hr/>'; continue; }
+    if (trimmed.startsWith('### ')) { flushPara(); closeUl(); html += '<h3>' + inlineMd(trimmed.slice(4)) + '</h3>'; continue; }
+    if (trimmed.startsWith('## ')) { flushPara(); closeUl(); html += '<h2>' + inlineMd(trimmed.slice(3)) + '</h2>'; continue; }
+    if (trimmed.startsWith('# ')) { flushPara(); closeUl(); html += '<h1>' + inlineMd(trimmed.slice(2)) + '</h1>'; continue; }
+    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
       flushPara();
       if (!inUl) { html += '<ul>'; inUl = true; }
-      html += '<li>' + inlineMd(line.slice(2)) + '</li>';
+      html += '<li>' + inlineMd(trimmed.slice(2)) + '</li>';
       continue;
     }
     closeUl();
-    para.push(line);
+    para.push(trimmed);
+  }
+  if (inCode && codeBuf.length) {
+    html += `<div class="code-card"><div class="code-card-head"><span>${escapeHtml(codeLang)}</span><button class="btn" style="padding:1px 8px;font-size:11px;" onclick="copyCodeBlock(this)">Copy</button></div><pre>${escapeHtml(codeBuf.join('\n'))}</pre></div>`;
   }
   flushPara(); closeUl();
   return html;
@@ -717,8 +851,8 @@ async function openFile(relPath, isMeta, voiceObj = null) {
   state.activeFile = relPath;
   state.activeIsMeta = isMeta;
   state.activeVoice = voiceObj;
-  state.editingVoice = false;
-  $('voiceEditor').style.display = 'none';
+  state.editingFile = false;
+  $('fileEditor').style.display = 'none';
   $('readerContent').style.display = 'block';
   const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}&lint=${!isMeta}`);
   if (!res.ok) return;
@@ -729,17 +863,13 @@ async function openFile(relPath, isMeta, voiceObj = null) {
   $('readerPath').textContent = relPath;
   $('readerWords').textContent = `${data.words.toLocaleString()} words`;
 
-  const vActions = $('voiceActions');
-  if (voiceObj) {
-    vActions.style.display = 'inline-flex';
-    const editable = voiceObj.scope !== 'system';
-    $('editVoiceBtn').style.display = editable ? 'inline-flex' : 'none';
-    $('editVoiceBtn').textContent = 'Edit';
-    $('saveVoiceBtn').style.display = 'none';
-    $('promoteVoiceBtn').style.display = voiceObj.scope === 'book' ? 'inline-flex' : 'none';
-  } else {
-    vActions.style.display = 'none';
-  }
+  const isSystem = relPath.startsWith('studio/');
+  $('editFileBtn').style.display = isSystem ? 'none' : 'inline-flex';
+  $('editFileBtn').textContent = 'Edit';
+  $('saveFileBtn').style.display = 'none';
+  $('openBuilderBtn').style.display = voiceObj ? 'inline-flex' : 'none';
+  $('attachVoiceBtn').style.display = voiceObj ? 'inline-flex' : 'none';
+  $('promoteVoiceBtn').style.display = (voiceObj && voiceObj.scope === 'book') ? 'inline-flex' : 'none';
 
   const badge = $('lintBadge');
   const panel = $('lintPanel');
@@ -761,7 +891,7 @@ async function openFile(relPath, isMeta, voiceObj = null) {
 
   const art = $('readerContent');
   art.className = 'prose' + (isMeta ? ' meta-doc' : '');
-  art.innerHTML = renderMarkdown(data.content);
+  art.innerHTML = renderMarkdown(data.content, state.activeBook);
   $('centerPane').scrollTop = 0;
 
   // Highlight active item in sidebar
@@ -816,8 +946,13 @@ async function sendChat(text) {
         message: text,
         book: state.activeBook,
         voices: state.activeVoices.map(v => v.rel_path),
+        selection: state.selection,
+        attached_images: state.attachedImages,
       }),
     });
+    state.selection = null;
+    state.attachedImages = [];
+    renderAttachmentsBar();
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
@@ -908,9 +1043,104 @@ function openSettings() {
   $('cfgCheshire').value = c.cheshire_model || '';
   $('cfgCaterpillar').value = c.caterpillar_model || '';
   $('cfgRabbit').value = c.white_rabbit_model || '';
+  $('cfgSeven').value = c.seven_model || c.alice_model || '';
   $('cfgCtx').value = c.context_window || 64000;
   $('cfgStatus').textContent = '';
   $('settingsModal').classList.add('open');
+}
+
+function renderAttachmentsBar() {
+  const bar = $('activeAttachmentsBar');
+  bar.innerHTML = '';
+  const hasAny = !!state.selection || state.attachedImages.length > 0;
+  bar.style.display = hasAny ? 'flex' : 'none';
+  if (state.selection) {
+    const pill = document.createElement('span');
+    pill.className = 'sel-pill';
+    const snippet = state.selection.text.replace(/\s+/g, ' ').slice(0, 64);
+    pill.innerHTML = `<span>@ "${escapeHtml(snippet)}${state.selection.text.length > 64 ? '…' : ''}"</span>`;
+    const x = document.createElement('button');
+    x.textContent = '×';
+    x.title = 'Deselect quoted text';
+    x.onclick = () => { state.selection = null; renderAttachmentsBar(); };
+    pill.appendChild(x);
+    bar.appendChild(pill);
+  }
+  state.attachedImages.forEach((imgPath, i) => {
+    const pill = document.createElement('span');
+    pill.className = 'sel-pill';
+    pill.innerHTML = `<span>🖼 ${escapeHtml(imgPath)}</span>`;
+    const x = document.createElement('button');
+    x.textContent = '×';
+    x.onclick = () => { state.attachedImages.splice(i, 1); renderAttachmentsBar(); };
+    pill.appendChild(x);
+    bar.appendChild(pill);
+  });
+}
+
+async function uploadImageFile(file) {
+  if (!state.activeBook) { alert('Select a book first before attaching an image.'); return; }
+  const dataUrl = await new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+  const r = await fetch('/api/images/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ book: state.activeBook, filename: file.name || null, data_url: dataUrl }),
+  });
+  if (!r.ok) { alert('Image upload failed: ' + await r.text()); return; }
+  const data = await r.json();
+  state.attachedImages.push(data.book_rel_path);
+  renderAttachmentsBar();
+  if (!$('chatInput').value.trim()) {
+    $('chatInput').value = `Insert this image (${data.book_rel_path}) into the chapter right after the relevant paragraph.`;
+  }
+  $('chatInput').focus();
+}
+
+function toggleFileEditMode(forceOff = false) {
+  state.editingFile = forceOff ? false : !state.editingFile;
+  const ed = $('fileEditor');
+  if (state.editingFile) {
+    ed.className = state.activeIsMeta ? 'voice-editor' : 'prose-editor';
+    ed.value = state.activeFileRaw;
+    ed.style.display = 'block';
+    $('readerContent').style.display = 'none';
+    $('editFileBtn').textContent = 'Cancel';
+    $('saveFileBtn').style.display = 'inline-flex';
+    ed.focus();
+  } else {
+    ed.style.display = 'none';
+    $('readerContent').style.display = 'block';
+    $('editFileBtn').textContent = 'Edit';
+    $('saveFileBtn').style.display = 'none';
+  }
+}
+
+async function saveCurrentFile() {
+  if (!state.activeFile || !state.editingFile) return;
+  const content = $('fileEditor').value;
+  const r = await fetch('/api/file/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: state.activeFile, content, lint: !state.activeIsMeta }),
+  });
+  if (!r.ok) { alert('Save failed: ' + await r.text()); return; }
+  await loadBooks(true);
+}
+
+function openVoiceBuilder() {
+  if (!state.activeVoice) return;
+  $('vbTitle').textContent = state.activeVoice.rel_path;
+  $('vbRules').value = state.activeFileRaw;
+  $('vbStatus').textContent = '';
+  const editable = state.activeVoice.scope !== 'system';
+  $('vbSaveBtn').style.display = editable ? 'inline-flex' : 'none';
+  $('vbPromoteBtn').style.display = state.activeVoice.scope === 'book' ? 'inline-flex' : 'none';
+  $('voiceBuilderModal').classList.add('open');
 }
 
 // Wire controls
@@ -978,39 +1208,143 @@ $('createVoiceBtn').onclick = async () => {
   await loadVoices();
   $('voicesModal').classList.remove('open');
   await openFile(created.rel_path, true, created);
-  $('editVoiceBtn').click();
+  openVoiceBuilder();
 };
-$('attachVoiceBtn').onclick = () => {
-  if (state.activeVoice) toggleVoiceSkill(state.activeVoice);
-};
-$('editVoiceBtn').onclick = () => {
-  state.editingVoice = !state.editingVoice;
-  if (state.editingVoice) {
-    $('voiceEditor').value = state.activeFileRaw;
-    $('voiceEditor').style.display = 'block';
-    $('readerContent').style.display = 'none';
-    $('editVoiceBtn').textContent = 'Cancel';
-    $('saveVoiceBtn').style.display = 'inline-flex';
-  } else {
-    $('voiceEditor').style.display = 'none';
-    $('readerContent').style.display = 'block';
-    $('editVoiceBtn').textContent = 'Edit';
-    $('saveVoiceBtn').style.display = 'none';
-  }
-};
-$('saveVoiceBtn').onclick = async () => {
-  if (!state.activeFile) return;
-  const content = $('voiceEditor').value;
+$('openBuilderBtn').onclick = openVoiceBuilder;
+$('vbCloseBtn').onclick = () => $('voiceBuilderModal').classList.remove('open');
+$('vbSaveBtn').onclick = async () => {
+  if (!state.activeVoice) return;
+  $('vbStatus').textContent = 'Saving voice…';
   const r = await fetch('/api/voices/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: state.activeFile, content }),
+    body: JSON.stringify({ path: state.activeVoice.rel_path, content: $('vbRules').value }),
+  });
+  if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+  state.activeFileRaw = $('vbRules').value;
+  $('vbStatus').textContent = 'Saved.';
+  await loadVoices();
+  await openFile(state.activeVoice.rel_path, true, state.activeVoice);
+};
+$('vbPromoteBtn').onclick = async () => {
+  if (!state.activeVoice) return;
+  const r = await fetch('/api/voices/promote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_path: state.activeVoice.rel_path }),
   });
   if (r.ok) {
+    const saved = await r.json();
+    $('vbStatus').textContent = `Saved to Personal (${saved.rel_path})`;
     await loadVoices();
-    await openFile(state.activeFile, true, state.activeVoice);
   }
 };
+$('vbRegenBtn').onclick = async () => {
+  $('vbRegenBtn').disabled = true;
+  $('vbStatus').textContent = 'Generating sample with Alice…';
+  $('vbOutput').innerHTML = '<span style="color:var(--muted);">Writing sample paragraphs…</span>';
+  try {
+    const r = await fetch('/api/voice/sample', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        voice_rules: $('vbRules').value,
+        sample_prompt: $('vbSamplePrompt').value,
+      }),
+    });
+    if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+    const d = await r.json();
+    $('vbOutput').innerHTML = renderMarkdown(d.sample || '');
+    $('vbStatus').textContent = 'Sample regenerated.';
+  } finally {
+    $('vbRegenBtn').disabled = false;
+  }
+};
+$('vbUploadBtn').onclick = () => $('vbUploadInput').click();
+$('vbUploadInput').onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  $('vbStatus').textContent = `Extracting voice from ${file.name}…`;
+  const text = await file.text();
+  const name = state.activeVoice?.slug || file.name.replace(/\.[^.]+$/, '');
+  const r = await fetch('/api/voice/extract', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_text: text, name }),
+  });
+  e.target.value = '';
+  if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+  const d = await r.json();
+  $('vbRules').value = d.voice_rules || '';
+  $('vbStatus').textContent = 'Voice extracted — review, Save Voice, or Regenerate Sample.';
+};
+
+$('attachVoiceBtn').onclick = () => {
+  if (state.activeVoice) toggleVoiceSkill(state.activeVoice);
+};
+$('editFileBtn').onclick = () => toggleFileEditMode(false);
+$('saveFileBtn').onclick = saveCurrentFile;
+$('fileEditor').addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    saveCurrentFile();
+  }
+});
+
+// Selection floating toolbar in reader
+let pendingSelText = '';
+$('readerContent').addEventListener('mouseup', () => {
+  const sel = window.getSelection();
+  const txt = sel ? sel.toString().trim() : '';
+  const bar = $('selToolbar');
+  if (txt.length < 4 || !state.activeFile) {
+    bar.classList.remove('open');
+    return;
+  }
+  pendingSelText = txt;
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  bar.style.top = Math.max(54, rect.top - 42) + 'px';
+  bar.style.left = Math.min(window.innerWidth - 320, Math.max(12, rect.left)) + 'px';
+  bar.classList.add('open');
+});
+document.addEventListener('mousedown', (e) => {
+  if (!$('selToolbar').contains(e.target)) $('selToolbar').classList.remove('open');
+});
+$('selQuoteBtn').onclick = () => {
+  state.selection = { path: state.activeFile, text: pendingSelText };
+  $('selToolbar').classList.remove('open');
+  window.getSelection()?.removeAllRanges();
+  if ($('rightPane').classList.contains('collapsed')) $('toggleRight').click();
+  renderAttachmentsBar();
+  $('chatInput').focus();
+};
+$('selPaintBtn').onclick = () => {
+  state.selection = { path: state.activeFile, text: pendingSelText };
+  $('selToolbar').classList.remove('open');
+  window.getSelection()?.removeAllRanges();
+  if ($('rightPane').classList.contains('collapsed')) $('toggleRight').click();
+  renderAttachmentsBar();
+  sendChat('Ask Seven to create a canon-accurate image-generation prompt (in an ```image-prompt``` block) and a ready-to-insert Markdown image template for the selected passage.');
+};
+
+// Paste / attach images into chat
+$('attachImgBtn').onclick = () => $('imageFileInput').click();
+$('imageFileInput').onchange = (e) => {
+  const f = e.target.files?.[0];
+  if (f) uploadImageFile(f);
+  e.target.value = '';
+};
+$('chatInput').addEventListener('paste', (e) => {
+  const items = e.clipboardData?.items || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      e.preventDefault();
+      const f = it.getAsFile();
+      if (f) uploadImageFile(f);
+      return;
+    }
+  }
+});
 $('promoteVoiceBtn').onclick = async () => {
   if (!state.activeVoice) return;
   const r = await fetch('/api/voices/promote', {
@@ -1051,6 +1385,7 @@ $('fetchModelsBtn').onclick = async () => {
     $('cfgCheshire').value = models[0];
     $('cfgCaterpillar').value = models[0];
     $('cfgRabbit').value = models[0];
+    $('cfgSeven').value = models[0];
   }
   $('cfgStatus').textContent = `Loaded ${models.length} model(s).`;
 };
@@ -1067,6 +1402,7 @@ $('saveSettingsBtn').onclick = async () => {
       cheshire_model: $('cfgCheshire').value,
       caterpillar_model: $('cfgCaterpillar').value,
       white_rabbit_model: $('cfgRabbit').value,
+      seven_model: $('cfgSeven').value,
     }),
   });
   if (!r.ok) {

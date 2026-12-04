@@ -1,10 +1,10 @@
 use alice_core::{
-    custom, lint, Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig,
+    custom, lint, ops, Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig,
     PersonasConfig, Session,
 };
 use anyhow::Result;
 use axum::{
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{header, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -13,6 +13,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use base64::Engine as _;
 use futures_util::StreamExt;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -79,11 +80,53 @@ struct FilePayload {
 }
 
 #[derive(Deserialize)]
+struct SelectionInput {
+    path: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct ChatInput {
     message: String,
     book: Option<String>,
     #[serde(default)]
     voices: Vec<String>,
+    #[serde(default)]
+    selection: Option<SelectionInput>,
+    #[serde(default)]
+    attached_images: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FileSaveInput {
+    path: String,
+    content: String,
+    #[serde(default)]
+    lint: bool,
+}
+
+#[derive(Deserialize)]
+struct ImageUploadInput {
+    book: String,
+    filename: Option<String>,
+    data_url: String,
+}
+
+#[derive(Deserialize)]
+struct AssetQuery {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct VoiceSampleInput {
+    voice_rules: String,
+    sample_prompt: String,
+}
+
+#[derive(Deserialize)]
+struct VoiceExtractInput {
+    source_text: String,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -149,6 +192,8 @@ struct SaveConfigInput {
     cheshire_model: String,
     caterpillar_model: String,
     white_rabbit_model: String,
+    #[serde(default, alias = "painter_model")]
+    seven_model: String,
 }
 
 #[derive(Serialize)]
@@ -161,6 +206,7 @@ struct ConfigView {
     cheshire_model: String,
     caterpillar_model: String,
     white_rabbit_model: String,
+    seven_model: String,
     custom_exists: bool,
     custom_voices: usize,
     session_id: Option<String>,
@@ -205,18 +251,24 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/books", get(api_list_books))
         .route("/api/book", get(api_book_detail))
         .route("/api/file", get(api_read_file))
+        .route("/api/file/save", post(api_save_file))
+        .route("/api/asset", get(api_serve_asset))
+        .route("/api/images/upload", post(api_upload_image))
         .route("/api/compile", get(api_compile_book))
         .route("/api/voices", get(api_list_voices))
         .route("/api/voices/import", post(api_import_voice))
         .route("/api/voices/create", post(api_create_voice))
         .route("/api/voices/save", post(api_save_voice))
         .route("/api/voices/promote", post(api_promote_voice))
+        .route("/api/voice/sample", post(api_voice_sample))
+        .route("/api/voice/extract", post(api_voice_extract))
         .route("/api/config", get(api_get_config).post(api_save_config))
         .route("/api/models", post(api_fetch_models))
         .route("/api/doctor", get(api_doctor))
         .route("/api/session/new", post(api_new_session))
         .route("/api/compact", post(api_compact))
         .route("/api/chat", post(api_chat_stream))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -431,6 +483,7 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
             cheshire_model: cfg.persona(Persona::Cheshire).model.clone(),
             caterpillar_model: cfg.persona(Persona::Caterpillar).model.clone(),
             white_rabbit_model: cfg.persona(Persona::WhiteRabbit).model.clone(),
+            seven_model: cfg.persona(Persona::Seven).model.clone(),
             custom_exists: custom.exists,
             custom_voices: custom.custom_voices.len(),
             session_id,
@@ -445,6 +498,7 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
             cheshire_model: String::new(),
             caterpillar_model: String::new(),
             white_rabbit_model: String::new(),
+            seven_model: String::new(),
             custom_exists: custom.exists,
             custom_voices: custom.custom_voices.len(),
             session_id,
@@ -478,6 +532,11 @@ async fn api_save_config(
     } else {
         input.api_key
     };
+    let seven_model = if input.seven_model.trim().is_empty() {
+        input.alice_model.clone()
+    } else {
+        input.seven_model
+    };
     let cfg = Config {
         endpoint: input.endpoint.trim_end_matches('/').to_string(),
         api_key,
@@ -504,6 +563,11 @@ async fn api_save_config(
                 temperature: 0.2,
                 max_tokens: 2048,
             },
+            seven: Some(PersonaConfig {
+                model: seven_model,
+                temperature: 0.7,
+                max_tokens: 1536,
+            }),
         },
     };
     cfg.save()
@@ -613,6 +677,22 @@ async fn api_chat_stream(
         if !b.trim().is_empty() {
             prompt.push_str(&format!("[Active book in UI: Books/{b}]\n"));
         }
+    }
+    if let Some(ref sel) = input.selection {
+        if !sel.text.trim().is_empty() {
+            prompt.push_str(&format!(
+                "[Selected passage in {}]\n\"\"\"\n{}\n\"\"\"\n\n",
+                sel.path,
+                sel.text.trim()
+            ));
+        }
+    }
+    if !input.attached_images.is_empty() {
+        prompt.push_str("[Uploaded image(s) saved in the book's images/ folder — insert them into the chapter with Markdown when asked:]\n");
+        for img in &input.attached_images {
+            prompt.push_str(&format!("- `{img}`\n"));
+        }
+        prompt.push('\n');
     }
     if !voice_blocks.is_empty() {
         prompt.push_str(
@@ -993,6 +1073,139 @@ async fn api_promote_voice(
         scope: "personal".into(),
         rel_path: dest_rel,
     }))
+}
+
+async fn api_save_file(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<FileSaveInput>,
+) -> Result<Json<FilePayload>, (StatusCode, String)> {
+    let norm = input.path.replace('\\', "/");
+    if norm.starts_with("studio/") || norm == "AGENTS.md" || norm.starts_with("app/") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Upstream studio/ files are read-only from the editor.".into(),
+        ));
+    }
+    let path = alice_core::tools::resolve_safe_path(&state.workspace, &norm)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    fs::write(&path, &input.content)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (_, body) = lint::split_title_and_body(&input.content);
+    let words = body.split_whitespace().count();
+    let lint_report = if input.lint {
+        let cfg = CustomLayer::load(&state.workspace)
+            .map(|c| c.toml.lint)
+            .unwrap_or_default();
+        lint::check_chapter_with_config(&path, &cfg).ok()
+    } else {
+        None
+    };
+    Ok(Json(FilePayload {
+        path: norm,
+        content: input.content,
+        words,
+        lint: lint_report,
+    }))
+}
+
+async fn api_upload_image(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ImageUploadInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    // Parse `data:image/png;base64,...`
+    let (ext_hint, b64) = if let Some(rest) = input.data_url.strip_prefix("data:") {
+        let Some((meta, data)) = rest.split_once(',') else {
+            return Err((StatusCode::BAD_REQUEST, "Invalid data URL".into()));
+        };
+        let ext = meta
+            .split(';')
+            .next()
+            .and_then(|mime| mime.split('/').nth(1))
+            .map(|e| if e == "jpeg" { "jpg" } else { e });
+        (ext, data)
+    } else {
+        (Some("png"), input.data_url.as_str())
+    };
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid base64 image: {e}")))?;
+
+    let (ws_rel, book_rel) = ops::attach_image_bytes(
+        &state.workspace,
+        &input.book,
+        input.filename.as_deref(),
+        ext_hint,
+        &bytes,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    Ok(Json(serde_json::json!({
+        "workspace_path": ws_rel,
+        "book_rel_path": book_rel,
+        "markdown": format!("![illustration]({book_rel})")
+    })))
+}
+
+async fn api_serve_asset(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<AssetQuery>,
+) -> Response {
+    let Ok(path) = alice_core::tools::resolve_safe_path(&state.workspace, &q.path) else {
+        return (StatusCode::BAD_REQUEST, "invalid path").into_response();
+    };
+    let Ok(bytes) = fs::read(&path) else {
+        return (StatusCode::NOT_FOUND, "asset not found").into_response();
+    };
+    let mime = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    ([(header::CONTENT_TYPE, mime)], bytes).into_response()
+}
+
+async fn api_voice_sample(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<VoiceSampleInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let sample = ops::generate_voice_sample(
+        &state.workspace,
+        &cfg,
+        &input.voice_rules,
+        &input.sample_prompt,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "sample": sample })))
+}
+
+async fn api_voice_extract(
+    Json(input): Json<VoiceExtractInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let rules = ops::extract_voice_from_text(&cfg, &input.source_text, &input.name)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "voice_rules": rules })))
 }
 
 #[allow(dead_code)]

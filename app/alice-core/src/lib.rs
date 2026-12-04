@@ -3,6 +3,7 @@ pub mod custom;
 pub mod engine;
 pub mod lint;
 pub mod llm;
+pub mod ops;
 pub mod session;
 pub mod tools;
 
