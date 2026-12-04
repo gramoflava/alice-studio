@@ -15,6 +15,7 @@ Books/<Book>/
   Bible.md           # Premise, Voice, Characters, World Rules, Overarching Horizon (mutable)
   State.md           # Living World State — rewritten after every chapter (~1 page)
   Timeline.md        # Append-only chronological Event Log (immutable canon & date math)
+  voices/            # Optional book-local voices (*.md) usable as skills for scenes/inserts
   01 - <Title>.md    # Finished chapters (plain prose, no drafts/ or archive/ clutter)
 ```
 
@@ -97,5 +98,11 @@ follow the role file's checklist yourself while honoring the same input rules.
      `custom/studio.toml`) beneath the corresponding `studio/crew/<role>.md`.
    - Discover reusable user voices in `custom/voices/*.md` alongside
      `studio/voices/`.
+   - **Voices as skills:** A book may keep multiple voices in
+     `Books/<Book>/voices/*.md` (pulled from `studio/voices/` or
+     `custom/voices/`, or drafted with Alice). When the writer invokes a voice
+     skill (e.g. `@voice:system-report` or attaching a voice in the UI), apply
+     that voice to the requested passage, insert, or chapter while keeping the
+     book's primary voice for the surrounding narrative.
    - Static lint thresholds in `custom/studio.toml` (`[lint]`) are picked up
      automatically by both `alice-studio` and `studio/lint.py`.

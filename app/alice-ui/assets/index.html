@@ -233,6 +233,34 @@
     cursor: pointer;
   }
   .chip:hover { color: var(--accent); border-color: var(--accent); }
+  .voice-pill {
+    font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+    background: var(--crew-bg); border: 1px solid rgba(90,52,148,0.35); color: var(--crew-ink);
+    display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono);
+  }
+  .voice-pill button {
+    border: none; background: transparent; color: inherit; cursor: pointer;
+    padding: 0; font-size: 13px; line-height: 1;
+  }
+  .nav-item .skill-tag {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); font-family: var(--mono);
+    flex-shrink: 0;
+  }
+  .nav-item .skill-tag:hover, .nav-item .skill-tag.on {
+    background: var(--crew-bg); border-color: var(--crew-ink); color: var(--crew-ink);
+  }
+  textarea.voice-editor {
+    width: 100%; min-height: 360px; padding: 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--sidebar); color: var(--ink);
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.6; resize: vertical;
+  }
+  .lib-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
+    margin-bottom: 6px; background: var(--bg); font-size: 13px;
+  }
+  .lib-row .slug { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
   .compose-row { display: flex; gap: 7px; align-items: flex-end; }
   textarea#chatInput {
     flex: 1; resize: none; min-height: 42px; max-height: 140px;
@@ -296,6 +324,13 @@
           <div class="side-label" style="padding:4px 8px;">Living Memory</div>
           <div id="metaList"></div>
         </div>
+        <div id="voicesSection" style="margin-top:14px;">
+          <div class="side-label" style="padding:4px 8px;">
+            <span>Voices</span>
+            <button class="btn" id="openVoicesBtn" style="padding:1px 7px;font-size:11px;">+ Pull / New</button>
+          </div>
+          <div id="voiceList"></div>
+        </div>
       </div>
 
       <div class="side-block">
@@ -324,8 +359,15 @@
           <span>·</span>
           <span id="readerWords"></span>
           <span class="lint-badge ok" id="lintBadge" style="display:none;"></span>
+          <span id="voiceActions" style="display:none;margin-left:auto;gap:6px;align-items:center;">
+            <button class="btn" id="attachVoiceBtn" style="padding:3px 8px;font-size:11.5px;">@ Use as skill</button>
+            <button class="btn" id="editVoiceBtn" style="padding:3px 8px;font-size:11.5px;">Edit</button>
+            <button class="btn primary" id="saveVoiceBtn" style="padding:3px 8px;font-size:11.5px;display:none;">Save</button>
+            <button class="btn" id="promoteVoiceBtn" style="padding:3px 8px;font-size:11.5px;">★ Save to Personal</button>
+          </span>
         </div>
         <div class="lint-panel" id="lintPanel"></div>
+        <textarea class="voice-editor" id="voiceEditor" style="display:none;"></textarea>
         <article class="prose" id="readerContent">
           <div class="empty-state">Select a book from the left sidebar — or ask Alice to spark a new one.</div>
         </article>
@@ -360,17 +402,40 @@
       </div>
 
       <div class="chat-compose">
+        <div class="chips" id="activeVoiceBar" style="display:none;"></div>
         <div class="chips">
           <span class="chip" data-prompt="Where does this book stand right now? Summarize State.md.">Status</span>
           <span class="chip" data-prompt="Let's workshop the next chapter — pitch 2 directions using our open threads.">Workshop next</span>
           <span class="chip" data-prompt="Ask Cheshire for an unbiased cold-read of the chapter I have open.">Cheshire cold-read</span>
         </div>
         <div class="compose-row">
-          <textarea id="chatInput" rows="2" placeholder="Talk to Alice… (Enter to send, Shift+Enter for newline)"></textarea>
+          <textarea id="chatInput" rows="2" placeholder="Talk to Alice… (tip: @voice:slug or attach a voice from the left)"></textarea>
           <button class="btn primary" id="sendBtn" style="height:42px;padding:0 14px;">Send</button>
         </div>
       </div>
     </aside>
+  </div>
+</div>
+
+<!-- Voice Library Modal -->
+<div class="modal-backdrop" id="voicesModal">
+  <div class="modal" style="width:520px;max-height:85vh;overflow-y:auto;">
+    <h2>Voices — Pull or Create</h2>
+    <div class="field">
+      <label>Create a new voice in this book</label>
+      <div style="display:flex;gap:6px;">
+        <input id="newVoiceSlug" placeholder="e.g. system-report, ship-log, letter" />
+        <button class="btn primary" id="createVoiceBtn">Create</button>
+      </div>
+    </div>
+    <div class="side-label" style="margin-top:14px;">Personal Voices (custom/voices/)</div>
+    <div id="personalVoicesLib"></div>
+    <div class="side-label" style="margin-top:14px;">System Voices (studio/voices/)</div>
+    <div id="systemVoicesLib"></div>
+    <div id="voiceModalStatus" style="font-size:12px;color:var(--muted);min-height:18px;margin-top:8px;"></div>
+    <div class="modal-actions">
+      <button class="btn" id="closeVoicesBtn">Close</button>
+    </div>
   </div>
 </div>
 
@@ -410,6 +475,11 @@ const state = {
   bookDetail: null,
   activeFile: null,
   activeIsMeta: false,
+  activeVoice: null,
+  activeFileRaw: '',
+  editingVoice: false,
+  voicesCatalog: { book: [], personal: [], system: [] },
+  activeVoices: [],
   config: null,
   busy: false,
 };
@@ -528,24 +598,148 @@ async function openBook(name, keepFile = false) {
   }
 
   if (keepFile && state.activeFile) {
-    await openFile(state.activeFile, state.activeIsMeta);
+    await openFile(state.activeFile, state.activeIsMeta, state.activeVoice);
   } else if (detail.chapters.length) {
-    await openFile(detail.chapters[0].rel_path, false);
+    await openFile(detail.chapters[0].rel_path, false, null);
   } else if (detail.meta_files.length) {
-    await openFile(detail.meta_files[0], true);
+    await openFile(detail.meta_files[0], true, null);
+  }
+  await loadVoices();
+}
+
+async function loadVoices() {
+  const q = state.activeBook ? '?book=' + encodeURIComponent(state.activeBook) : '';
+  const res = await fetch('/api/voices' + q);
+  if (!res.ok) return;
+  state.voicesCatalog = await res.json();
+  renderVoiceSidebar();
+}
+
+function renderVoiceSidebar() {
+  const list = $('voiceList');
+  list.innerHTML = '';
+  const items = state.voicesCatalog.book || [];
+  if (!items.length) {
+    list.innerHTML = '<div style="padding:4px 10px;font-size:12px;color:var(--muted);">No project voices yet. Click <em>+ Pull / New</em>.</div>';
+    return;
+  }
+  for (const v of items) {
+    const isOn = state.activeVoices.some(a => a.rel_path === v.rel_path);
+    const el = document.createElement('div');
+    el.className = 'nav-item' + (state.activeFile === v.rel_path ? ' active' : '');
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = v.title || v.slug;
+    const tag = document.createElement('span');
+    tag.className = 'skill-tag' + (isOn ? ' on' : '');
+    tag.textContent = isOn ? '✓ @' : '+ @';
+    tag.title = isOn ? 'Remove voice skill from chat' : 'Use this voice as a skill in chat';
+    tag.onclick = (e) => { e.stopPropagation(); toggleVoiceSkill(v); };
+    el.appendChild(nameSpan);
+    el.appendChild(tag);
+    el.onclick = () => openFile(v.rel_path, true, v);
+    list.appendChild(el);
   }
 }
 
-async function openFile(relPath, isMeta) {
+function toggleVoiceSkill(voice) {
+  const idx = state.activeVoices.findIndex(v => v.rel_path === voice.rel_path);
+  if (idx >= 0) state.activeVoices.splice(idx, 1);
+  else state.activeVoices.push(voice);
+  renderActiveVoiceBar();
+  renderVoiceSidebar();
+}
+
+function renderActiveVoiceBar() {
+  const bar = $('activeVoiceBar');
+  bar.innerHTML = '';
+  bar.style.display = state.activeVoices.length ? 'flex' : 'none';
+  for (const v of state.activeVoices) {
+    const pill = document.createElement('span');
+    pill.className = 'voice-pill';
+    pill.innerHTML = `<span>@voice:${escapeHtml(v.slug)}</span>`;
+    const x = document.createElement('button');
+    x.textContent = '×';
+    x.onclick = () => toggleVoiceSkill(v);
+    pill.appendChild(x);
+    bar.appendChild(pill);
+  }
+}
+
+function openVoicesModal() {
+  $('voiceModalStatus').textContent = '';
+  $('newVoiceSlug').value = '';
+  const renderLib = (containerId, list, emptyMsg) => {
+    const c = $(containerId);
+    c.innerHTML = '';
+    if (!list.length) {
+      c.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">${emptyMsg}</div>`;
+      return;
+    }
+    for (const v of list) {
+      const row = document.createElement('div');
+      row.className = 'lib-row';
+      row.innerHTML = `<div><strong>${escapeHtml(v.title)}</strong> <span class="slug">${escapeHtml(v.slug)}</span></div>`;
+      const btns = document.createElement('div');
+      btns.style.display = 'flex';
+      btns.style.gap = '6px';
+      const viewBtn = document.createElement('button');
+      viewBtn.className = 'btn';
+      viewBtn.textContent = 'View';
+      viewBtn.onclick = () => { $('voicesModal').classList.remove('open'); openFile(v.rel_path, true, v); };
+      const pullBtn = document.createElement('button');
+      pullBtn.className = 'btn primary';
+      pullBtn.textContent = 'Pull into book';
+      pullBtn.disabled = !state.activeBook;
+      pullBtn.onclick = async () => {
+        const r = await fetch('/api/voices/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ book: state.activeBook, source_path: v.rel_path }),
+        });
+        if (!r.ok) { $('voiceModalStatus').textContent = await r.text(); return; }
+        const imported = await r.json();
+        await loadVoices();
+        $('voicesModal').classList.remove('open');
+        await openFile(imported.rel_path, true, imported);
+      };
+      btns.appendChild(viewBtn);
+      btns.appendChild(pullBtn);
+      row.appendChild(btns);
+      c.appendChild(row);
+    }
+  };
+  renderLib('personalVoicesLib', state.voicesCatalog.personal || [], 'No personal voices yet — save any book voice with "★ Save to Personal".');
+  renderLib('systemVoicesLib', state.voicesCatalog.system || [], 'No system voices found in studio/voices/.');
+  $('voicesModal').classList.add('open');
+}
+
+async function openFile(relPath, isMeta, voiceObj = null) {
   state.activeFile = relPath;
   state.activeIsMeta = isMeta;
+  state.activeVoice = voiceObj;
+  state.editingVoice = false;
+  $('voiceEditor').style.display = 'none';
+  $('readerContent').style.display = 'block';
   const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}&lint=${!isMeta}`);
   if (!res.ok) return;
   const data = await res.json();
+  state.activeFileRaw = data.content;
 
   $('readerMeta').style.display = 'flex';
   $('readerPath').textContent = relPath;
   $('readerWords').textContent = `${data.words.toLocaleString()} words`;
+
+  const vActions = $('voiceActions');
+  if (voiceObj) {
+    vActions.style.display = 'inline-flex';
+    const editable = voiceObj.scope !== 'system';
+    $('editVoiceBtn').style.display = editable ? 'inline-flex' : 'none';
+    $('editVoiceBtn').textContent = 'Edit';
+    $('saveVoiceBtn').style.display = 'none';
+    $('promoteVoiceBtn').style.display = voiceObj.scope === 'book' ? 'inline-flex' : 'none';
+  } else {
+    vActions.style.display = 'none';
+  }
 
   const badge = $('lintBadge');
   const panel = $('lintPanel');
@@ -587,6 +781,7 @@ async function openFile(relPath, isMeta) {
       $('readerNav').style.display = 'none';
     }
   }
+  renderVoiceSidebar();
 }
 
 function appendChatEl(el) {
@@ -617,7 +812,11 @@ async function sendChat(text) {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, book: state.activeBook }),
+      body: JSON.stringify({
+        message: text,
+        book: state.activeBook,
+        voices: state.activeVoices.map(v => v.rel_path),
+      }),
     });
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -763,6 +962,68 @@ $('newSessionBtn').onclick = async () => {
   await fetch('/api/session/new', { method: 'POST' });
   $('chatFeed').innerHTML = `<div class="msg alice"><div class="msg-who"><span>Alice</span><span>${escapeHtml(state.config?.alice_model || '')}</span></div><p>Fresh session started. Durable book memory in Bible.md, State.md, and Timeline.md is still intact.</p></div>`;
   updateCtxBar(0);
+};
+$('openVoicesBtn').onclick = openVoicesModal;
+$('closeVoicesBtn').onclick = () => $('voicesModal').classList.remove('open');
+$('createVoiceBtn').onclick = async () => {
+  const slug = $('newVoiceSlug').value.trim();
+  if (!slug || !state.activeBook) return;
+  const r = await fetch('/api/voices/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ book: state.activeBook, slug }),
+  });
+  if (!r.ok) { $('voiceModalStatus').textContent = await r.text(); return; }
+  const created = await r.json();
+  await loadVoices();
+  $('voicesModal').classList.remove('open');
+  await openFile(created.rel_path, true, created);
+  $('editVoiceBtn').click();
+};
+$('attachVoiceBtn').onclick = () => {
+  if (state.activeVoice) toggleVoiceSkill(state.activeVoice);
+};
+$('editVoiceBtn').onclick = () => {
+  state.editingVoice = !state.editingVoice;
+  if (state.editingVoice) {
+    $('voiceEditor').value = state.activeFileRaw;
+    $('voiceEditor').style.display = 'block';
+    $('readerContent').style.display = 'none';
+    $('editVoiceBtn').textContent = 'Cancel';
+    $('saveVoiceBtn').style.display = 'inline-flex';
+  } else {
+    $('voiceEditor').style.display = 'none';
+    $('readerContent').style.display = 'block';
+    $('editVoiceBtn').textContent = 'Edit';
+    $('saveVoiceBtn').style.display = 'none';
+  }
+};
+$('saveVoiceBtn').onclick = async () => {
+  if (!state.activeFile) return;
+  const content = $('voiceEditor').value;
+  const r = await fetch('/api/voices/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: state.activeFile, content }),
+  });
+  if (r.ok) {
+    await loadVoices();
+    await openFile(state.activeFile, true, state.activeVoice);
+  }
+};
+$('promoteVoiceBtn').onclick = async () => {
+  if (!state.activeVoice) return;
+  const r = await fetch('/api/voices/promote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_path: state.activeVoice.rel_path }),
+  });
+  if (r.ok) {
+    const saved = await r.json();
+    await loadVoices();
+    $('promoteVoiceBtn').textContent = `✓ Saved (${saved.slug})`;
+    setTimeout(() => { $('promoteVoiceBtn').textContent = '★ Save to Personal'; }, 2200);
+  }
 };
 $('settingsBtn').onclick = openSettings;
 $('closeSettingsBtn').onclick = () => $('settingsModal').classList.remove('open');

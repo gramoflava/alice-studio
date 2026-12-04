@@ -82,6 +82,54 @@ struct FilePayload {
 struct ChatInput {
     message: String,
     book: Option<String>,
+    #[serde(default)]
+    voices: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct VoiceInfo {
+    slug: String,
+    title: String,
+    scope: String, // "book" | "personal" | "system"
+    rel_path: String,
+}
+
+#[derive(Serialize)]
+struct VoicesCatalog {
+    book: Vec<VoiceInfo>,
+    personal: Vec<VoiceInfo>,
+    system: Vec<VoiceInfo>,
+}
+
+#[derive(Deserialize)]
+struct VoicesQuery {
+    book: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VoiceImportInput {
+    book: String,
+    source_path: String,
+    slug: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VoiceCreateInput {
+    book: String,
+    slug: String,
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VoiceSaveInput {
+    path: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct VoicePromoteInput {
+    source_path: String,
+    slug: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +206,11 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/book", get(api_book_detail))
         .route("/api/file", get(api_read_file))
         .route("/api/compile", get(api_compile_book))
+        .route("/api/voices", get(api_list_voices))
+        .route("/api/voices/import", post(api_import_voice))
+        .route("/api/voices/create", post(api_create_voice))
+        .route("/api/voices/save", post(api_save_voice))
+        .route("/api/voices/promote", post(api_promote_voice))
         .route("/api/config", get(api_get_config).post(api_save_config))
         .route("/api/models", post(api_fetch_models))
         .route("/api/doctor", get(api_doctor))
@@ -513,12 +566,62 @@ async fn api_chat_stream(
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let (sse_tx, sse_rx) = mpsc::unbounded_channel::<SsePayload>();
 
-    let prompt = match input.book {
-        Some(ref b) if !b.trim().is_empty() => {
-            format!("[Active book in UI: Books/{b}]\n\n{}", input.message)
+    let mut voice_blocks = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
+
+    // 1. Explicitly attached voice skills from UI chips
+    for vp in &input.voices {
+        if seen_paths.insert(vp.clone()) {
+            if let Ok(full) = alice_core::tools::resolve_safe_path(&state.workspace, vp) {
+                if let Ok(body) = fs::read_to_string(&full) {
+                    voice_blocks.push(format!("[Voice Skill: {vp}]\n{}", body.trim()));
+                }
+            }
         }
-        _ => input.message,
-    };
+    }
+
+    // 2. Inline @voice:<slug> mentions in the user's prompt
+    let mention_re = Regex::new(r"@voice:([a-zA-Z0-9_-]+)").unwrap();
+    for caps in mention_re.captures_iter(&input.message) {
+        let slug = caps[1].to_ascii_lowercase();
+        let candidates = [
+            input
+                .book
+                .as_deref()
+                .map(|b| format!("Books/{b}/voices/{slug}.md")),
+            Some(format!("custom/voices/{slug}.md")),
+            Some(format!("studio/voices/{slug}.md")),
+        ];
+        for cand in candidates.into_iter().flatten() {
+            if seen_paths.contains(&cand) {
+                break;
+            }
+            if let Ok(full) = alice_core::tools::resolve_safe_path(&state.workspace, &cand) {
+                if full.is_file() {
+                    if let Ok(body) = fs::read_to_string(&full) {
+                        seen_paths.insert(cand.clone());
+                        voice_blocks.push(format!("[Voice Skill: {cand}]\n{}", body.trim()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut prompt = String::new();
+    if let Some(ref b) = input.book {
+        if !b.trim().is_empty() {
+            prompt.push_str(&format!("[Active book in UI: Books/{b}]\n"));
+        }
+    }
+    if !voice_blocks.is_empty() {
+        prompt.push_str(
+            "[Active Voice Skill(s) for this turn — apply to the requested passage/insert (or edit the voice file if asked):]\n\n",
+        );
+        prompt.push_str(&voice_blocks.join("\n\n---\n\n"));
+        prompt.push_str("\n\n---\n\n");
+    }
+    prompt.push_str(&input.message);
 
     tokio::spawn(async move {
         let mut guard = state.engine.lock().await;
@@ -665,6 +768,231 @@ async fn api_chat_stream(
     });
 
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+fn sanitize_slug(raw: &str) -> String {
+    let s: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = s.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "custom-voice".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn scan_voices_dir(dir: &Path, rel_prefix: &str, scope: &str) -> Vec<VoiceInfo> {
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return out;
+    }
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() || p.extension().and_then(|x| x.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let slug = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| fname.to_string());
+            let title = fs::read_to_string(&p)
+                .ok()
+                .and_then(|r| {
+                    r.lines()
+                        .find(|l| l.starts_with('#'))
+                        .map(|h| h.trim_start_matches('#').trim().trim_start_matches("Voice:").trim().to_string())
+                })
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| slug.clone());
+            out.push(VoiceInfo {
+                slug,
+                title,
+                scope: scope.to_string(),
+                rel_path: format!("{rel_prefix}/{fname}"),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.slug.cmp(&b.slug));
+    out
+}
+
+async fn api_list_voices(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<VoicesQuery>,
+) -> Json<VoicesCatalog> {
+    let book = match q.book.as_deref() {
+        Some(b) if !b.trim().is_empty() => {
+            let rel = format!("Books/{b}/voices");
+            alice_core::tools::resolve_safe_path(&state.workspace, &rel)
+                .map(|p| scan_voices_dir(&p, &rel, "book"))
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    let personal = scan_voices_dir(
+        &state.workspace.join("custom").join("voices"),
+        "custom/voices",
+        "personal",
+    );
+    let system = scan_voices_dir(
+        &state.workspace.join("studio").join("voices"),
+        "studio/voices",
+        "system",
+    );
+    Json(VoicesCatalog {
+        book,
+        personal,
+        system,
+    })
+}
+
+async fn api_import_voice(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<VoiceImportInput>,
+) -> Result<Json<VoiceInfo>, (StatusCode, String)> {
+    let src = alice_core::tools::resolve_safe_path(&state.workspace, &input.source_path)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let content = fs::read_to_string(&src)
+        .map_err(|e| (StatusCode::NOT_FOUND, format!("Cannot read source voice: {e}")))?;
+    let raw_slug = input.slug.unwrap_or_else(|| {
+        src.file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "voice".into())
+    });
+    let slug = sanitize_slug(&raw_slug);
+    let dest_rel = format!("Books/{}/voices/{slug}.md", input.book);
+    let dest = alice_core::tools::resolve_safe_path(&state.workspace, &dest_rel)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    fs::write(&dest, &content)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let title = content
+        .lines()
+        .find(|l| l.starts_with('#'))
+        .map(|h| h.trim_start_matches('#').trim().trim_start_matches("Voice:").trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| slug.clone());
+    Ok(Json(VoiceInfo {
+        slug,
+        title,
+        scope: "book".into(),
+        rel_path: dest_rel,
+    }))
+}
+
+async fn api_create_voice(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<VoiceCreateInput>,
+) -> Result<Json<VoiceInfo>, (StatusCode, String)> {
+    let slug = sanitize_slug(&input.slug);
+    let dest_rel = format!("Books/{}/voices/{slug}.md", input.book);
+    let dest = alice_core::tools::resolve_safe_path(&state.workspace, &dest_rel)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    let content = input.content.unwrap_or_else(|| {
+        format!(
+            "# Voice: {slug}\n\n\
+             - **POV & tense:** \n\
+             - **Rhythm:** \n\
+             - **Dialogue / Format:** \n\
+             - **Attention:** \n\
+             - **Does:** \n\
+             - **Never:** \n"
+        )
+    });
+    fs::write(&dest, &content)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(VoiceInfo {
+        slug: slug.clone(),
+        title: slug,
+        scope: "book".into(),
+        rel_path: dest_rel,
+    }))
+}
+
+async fn api_save_voice(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<VoiceSaveInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let norm = input.path.replace('\\', "/");
+    if norm.starts_with("studio/") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "System voices in studio/voices/ are read-only; import into the book first.".into(),
+        ));
+    }
+    if !(norm.contains("/voices/") && norm.ends_with(".md")) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Only voice files under Books/<Book>/voices/ or custom/voices/ may be saved here.".into(),
+        ));
+    }
+    let dest = alice_core::tools::resolve_safe_path(&state.workspace, &norm)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    fs::write(&dest, &input.content)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true, "path": norm })))
+}
+
+async fn api_promote_voice(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<VoicePromoteInput>,
+) -> Result<Json<VoiceInfo>, (StatusCode, String)> {
+    let src = alice_core::tools::resolve_safe_path(&state.workspace, &input.source_path)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let content = fs::read_to_string(&src)
+        .map_err(|e| (StatusCode::NOT_FOUND, format!("Cannot read source voice: {e}")))?;
+    let raw_slug = input.slug.unwrap_or_else(|| {
+        src.file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "voice".into())
+    });
+    let slug = sanitize_slug(&raw_slug);
+    let dest_rel = format!("custom/voices/{slug}.md");
+    let dest = alice_core::tools::resolve_safe_path(&state.workspace, &dest_rel)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    fs::write(&dest, &content)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let title = content
+        .lines()
+        .find(|l| l.starts_with('#'))
+        .map(|h| h.trim_start_matches('#').trim().trim_start_matches("Voice:").trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| slug.clone());
+    Ok(Json(VoiceInfo {
+        slug,
+        title,
+        scope: "personal".into(),
+        rel_path: dest_rel,
+    }))
 }
 
 #[allow(dead_code)]

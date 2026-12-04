@@ -83,7 +83,7 @@ binaries — build once from source with Rust (`rustup`, stable toolchain):
 **macOS / Linux:**
 ```sh
 # Install Rust once (if not installed): https://rustup.rs
-cargo build --release --manifest-path app/Cargo.toml && cp app/target/release/alice-studio ./alice-studio
+cargo build --release --manifest-path app/Cargo.toml && rm -f ./alice-studio && cp app/target/release/alice-studio ./alice-studio
 ```
 
 **Windows (PowerShell):**
@@ -110,7 +110,10 @@ OS WebView SDKs required on macOS, Linux, or Windows.)*
 This opens a single unified workspace in your browser on
 `http://127.0.0.1:4173` (stops cleanly on `Ctrl-C`, no background service):
 - **Left collapsible sidebar:** Book selector, chapter list with word counts,
-  `Bible.md` / `State.md` / `Timeline.md` living memory, book stats, and
+  `Bible.md` / `State.md` / `Timeline.md` living memory, **Voices** (pull
+  system or personal voices into the book, edit them with or without Alice,
+  promote back to `custom/voices/`, and toggle them as `@voice:<slug>` chat
+  skills for multi-voice passages or system-report inserts), book stats, and
   one-click `.md` export.
 - **Center reading view:** Editorial serif reader (paper/night theme toggle),
   inline lint badge, and previous/next chapter navigation — auto-refreshes when
