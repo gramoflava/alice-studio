@@ -26,6 +26,10 @@ use tokio::sync::{mpsc, Mutex};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
+const SITE_CSS: &str = include_str!("../assets/site.css");
+const GRAMOF_CSS: &str = include_str!("../assets/gramofdesign/gramof.css");
+const GRAMOF_THEME_JS: &str = include_str!("../assets/gramofdesign/theme.js");
+const GRAMOF_TOOLS_JS: &str = include_str!("../assets/gramofdesign/tools.js");
 
 struct AppState {
     workspace: PathBuf,
@@ -248,6 +252,10 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
 
     let app = Router::new()
         .route("/", get(serve_index))
+        .route("/site.css", get(serve_site_css))
+        .route("/gramofdesign/gramof.css", get(serve_gramof_css))
+        .route("/gramofdesign/theme.js", get(serve_gramof_theme_js))
+        .route("/gramofdesign/tools.js", get(serve_gramof_tools_js))
         .route("/api/books", get(api_list_books))
         .route("/api/book", get(api_book_detail))
         .route("/api/file", get(api_read_file))
@@ -309,6 +317,22 @@ fn open_in_browser(url: &str) -> Result<()> {
 
 async fn serve_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn serve_site_css() -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], SITE_CSS).into_response()
+}
+
+async fn serve_gramof_css() -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], GRAMOF_CSS).into_response()
+}
+
+async fn serve_gramof_theme_js() -> Response {
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], GRAMOF_THEME_JS).into_response()
+}
+
+async fn serve_gramof_tools_js() -> Response {
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], GRAMOF_TOOLS_JS).into_response()
 }
 
 async fn api_list_books(State(state): State<Arc<AppState>>) -> Json<Vec<BookSummary>> {
