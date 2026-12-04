@@ -54,9 +54,10 @@ alice-studio/
 │   │   ├── write.md           # Draft to disk + lint + crew passes
 │   │   └── revise.md          # Targeted edits + state/ripple reconciliation
 │   └── voices/                # Optional reusable voice starting points
-├── app/                       # Standalone Rust runner (Cargo workspace)
+├── app/                       # Standalone Rust runner & Studio UI (Cargo workspace)
 │   ├── alice-core/            # Decoupled async engine (SSE, tools, crew firewall, sessions, compaction, lint)
-│   └── alice-cli/             # v1 streaming REPL (`alice-studio --setup`, `init-custom`, `doctor`)
+│   ├── alice-ui/              # Unified Reading + Writing Studio UI (chapters left, reader center, Alice & crew right)
+│   └── alice-cli/             # CLI entry point (`ui`, `--setup`, REPL, `init-custom`, `doctor`, `lint`, `compile`)
 ├── custom/                    # User-owned overrides (gitignored; never overwritten on update!)
 │   ├── studio.toml            # Schema-versioned static lint thresholds & Cheshire rules
 │   ├── craft.md               # Extra craft rules appended beneath studio/craft.md
@@ -70,24 +71,66 @@ alice-studio/
         └── 01 - <Title>.md    # Chapters (git is version history; no drafts/)
 ```
 
-## Standalone Rust runner (`app/`)
+## Standalone Rust runner & Studio UI (`app/`)
 
 Run Alice directly against any OpenAI-compatible endpoint (oMLX, Ollama,
-llama.cpp, LM Studio, OpenRouter, etc.) with no external coding-agent harness
-and zero Python runtime dependency:
+llama.cpp, LM Studio, OpenRouter, etc.) with no external coding-agent harness,
+no Node/npm, and no Python runtime dependency. We do not ship prebuilt
+binaries — build once from source with Rust (`rustup`, stable toolchain):
+
+### Build from source
+
+**macOS / Linux:**
+```sh
+# Install Rust once (if not installed): https://rustup.rs
+cargo build --release --manifest-path app/Cargo.toml && cp app/target/release/alice-studio ./alice-studio
+```
+
+**Windows (PowerShell):**
+```powershell
+# Install Rust once (if not installed): https://rustup.rs
+cargo build --release --manifest-path app/Cargo.toml; Copy-Item app\target\release\alice-studio.exe .\alice-studio.exe
+```
+
+*(Uses pure-Rust `rustls` TLS and an embedded frontend — no OpenSSL, Node, or
+OS WebView SDKs required on macOS, Linux, or Windows.)*
+
+### Run the Reading + Writing Studio UI (default)
+
+**macOS / Linux:**
+```sh
+./alice-studio
+```
+
+**Windows (PowerShell):**
+```powershell
+.\alice-studio.exe
+```
+
+This opens a single unified workspace in your browser on
+`http://127.0.0.1:4173` (stops cleanly on `Ctrl-C`, no background service):
+- **Left collapsible sidebar:** Book selector, chapter list with word counts,
+  `Bible.md` / `State.md` / `Timeline.md` living memory, book stats, and
+  one-click `.md` export.
+- **Center reading view:** Editorial serif reader (paper/night theme toggle),
+  inline lint badge, and previous/next chapter navigation — auto-refreshes when
+  Alice writes or edits a chapter.
+- **Right collapsible sidebar:** Streaming chat with Alice, live active-persona
+  & subagent activity (`Alice`, `Cheshire`, `Caterpillar`, `White Rabbit`),
+  context token meter, `/compact`, and an in-UI **⚙ Setup** modal to configure
+  your endpoint and assign models per persona.
+
+### Or use the terminal CLI
 
 ```sh
-# Build the release binary (once)
-cd app && cargo build --release
+# Start a terminal workshop session with Alice (or --last / --resume <id>)
+./alice-studio cli
 
 # Configure endpoint, API key, fetch available models, and assign personas
-./app/target/release/alice-studio --setup
-
-# Start a workshop session with Alice (or --last / --resume <id>)
-./app/target/release/alice-studio
+./alice-studio --setup
 
 # Single-turn / scripted prompt (combinable with --last)
-./app/target/release/alice-studio --last -p "status"
+./alice-studio --last -p "status"
 ```
 
 What the runner provides:
@@ -95,14 +138,13 @@ What the runner provides:
   status badges for every tool call and crew dispatch (`Cheshire`,
   `Caterpillar`, `White Rabbit`).
 - **Code-enforced Cheshire firewall** — blocks `Bible.md`, `State.md`,
-  `Timeline.md`, and `studio/` from ever entering Cheshire's context window.
-- **Sessions & context compaction** — JSONL sessions stored outside the repo,
-  automatic pruning of old tool payloads, and automatic/manual (`/compact`)
-  compaction.
+  `Timeline.md`, `studio/`, and `custom/` from ever entering Cheshire's context
+  window.
+- **Sessions & context compaction** — JSONL sessions stored in your OS local
+  app-data directory (zero clutter in `Books/`), automatic pruning of old tool
+  payloads, and automatic/manual (`/compact`) compaction.
 - **Built-in linter & compiler** — `alice-studio lint <chapter.md>` and
   `alice-studio compile "Books/<Book>"`.
-- **Native UI ready** — `alice-core` emits a clean async `EngineEvent` stream
-  so a native desktop UI (e.g. Tauri v2) can plug directly into it later.
 
 ## Customizing Alice (update-safe `custom/` folder)
 
@@ -112,10 +154,10 @@ merge conflicts):
 
 ```sh
 # Create starter templates in custom/ (safe to re-run; never overwrites existing files)
-./app/target/release/alice-studio init-custom
+./alice-studio init-custom
 
 # Verify custom/ schema compatibility and see guided upgrade hints after updating alice-studio
-./app/target/release/alice-studio doctor
+./alice-studio doctor
 ```
 
 What you can customize in `custom/`:

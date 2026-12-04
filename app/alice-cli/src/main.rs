@@ -14,17 +14,28 @@ use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 #[derive(Parser, Debug)]
-#[command(name = "alice-studio", about = "Local agentic fiction workshop driven by Alice & crew")]
+#[command(
+    name = "alice-studio",
+    about = "Local agentic fiction workshop driven by Alice & crew (launches Studio UI by default; use `cli` for terminal REPL)"
+)]
 struct Cli {
     /// Run interactive endpoint + model setup wizard
     #[arg(long)]
     setup: bool,
 
-    /// Resume the most recent chat session
+    /// Port for the Studio UI (default action when no subcommand is given)
+    #[arg(long, default_value_t = 4173)]
+    port: u16,
+
+    /// Do not auto-open the browser when launching the Studio UI
+    #[arg(long)]
+    no_open: bool,
+
+    /// Resume the most recent terminal chat session (implies CLI mode)
     #[arg(long)]
     last: bool,
 
-    /// Resume a specific session ID
+    /// Resume a specific terminal session ID (implies CLI mode)
     #[arg(long)]
     resume: Option<String>,
 
@@ -32,7 +43,7 @@ struct Cli {
     #[arg(long)]
     root: Option<PathBuf>,
 
-    /// Send a single prompt non-interactively (combine with --last / --resume for multi-turn)
+    /// Send a single prompt non-interactively in CLI mode (combine with --last / --resume)
     #[arg(short, long)]
     prompt: Option<String>,
 
@@ -42,6 +53,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
+    /// Start the interactive terminal REPL instead of the Studio UI
+    Cli,
     /// Scaffold a user-owned `custom/` folder (voices, crew rules, lint thresholds)
     InitCustom,
     /// Check workspace, endpoint, and `custom/` schema compatibility (guided upgrades)
@@ -66,13 +79,29 @@ enum Cmd {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    if let Some(cmd) = cli.cmd {
-        return run_subcommand(cmd, cli.root).await;
-    }
-
     if cli.setup {
         run_setup().await?;
         return Ok(());
+    }
+
+    let force_cli = matches!(cli.cmd, Some(Cmd::Cli))
+        || cli.prompt.is_some()
+        || cli.last
+        || cli.resume.is_some();
+
+    if let Some(cmd) = cli.cmd {
+        if !matches!(cmd, Cmd::Cli) {
+            return run_subcommand(cmd, cli.root).await;
+        }
+    }
+
+    let workspace = match cli.root {
+        Some(r) => r,
+        None => find_workspace_root(&std::env::current_dir()?)?,
+    };
+
+    if !force_cli {
+        return alice_ui::serve(workspace, cli.port, !cli.no_open).await;
     }
 
     let config = match Config::load()? {
@@ -84,11 +113,6 @@ async fn main() -> Result<()> {
             );
             run_setup().await?
         }
-    };
-
-    let workspace = match cli.root {
-        Some(r) => r,
-        None => find_workspace_root(&std::env::current_dir()?)?,
     };
 
     let session = if let Some(id) = cli.resume {
@@ -219,6 +243,7 @@ fn spawn_event_printer(mut rx: mpsc::UnboundedReceiver<EngineEvent>) -> tokio::t
 
 async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
     match cmd {
+        Cmd::Cli => unreachable!(),
         Cmd::InitCustom => {
             let workspace = match root_arg {
                 Some(r) => r,
@@ -686,17 +711,31 @@ async fn print_doctor_report(workspace: &Path) {
     println!();
 }
 
-fn find_workspace_root(start: &Path) -> Result<PathBuf> {
+fn walk_up_for_workspace(start: &Path) -> Option<PathBuf> {
     let mut cur = start.to_path_buf();
     loop {
         if cur.join("AGENTS.md").exists() && cur.join("studio").is_dir() {
-            return Ok(cur);
+            return Some(cur);
         }
         if !cur.pop() {
-            bail!(
-                "Could not find alice-studio workspace (AGENTS.md + studio/) above {}. Pass --root <path>.",
-                start.display()
-            );
+            return None;
         }
     }
+}
+
+fn find_workspace_root(start: &Path) -> Result<PathBuf> {
+    if let Some(found) = walk_up_for_workspace(start) {
+        return Ok(found);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if let Some(found) = walk_up_for_workspace(exe_dir) {
+                return Ok(found);
+            }
+        }
+    }
+    bail!(
+        "Could not find alice-studio workspace (AGENTS.md + studio/) above {} or next to the binary. Pass --root <path>.",
+        start.display()
+    );
 }

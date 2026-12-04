@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 alice-core = { path = "../alice-core" }
+alice-ui = { path = "../alice-ui" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 inquire = "0.7"

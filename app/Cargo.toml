@@ -1,5 +1,5 @@
 [workspace]
-members = ["alice-core", "alice-cli"]
+members = ["alice-core", "alice-cli", "alice-ui"]
 resolver = "2"
 
 [workspace.package]

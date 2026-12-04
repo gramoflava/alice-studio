@@ -1,0 +1,16 @@
+[package]
+name = "alice-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+alice-core = { path = "../alice-core" }
+anyhow = "1"
+axum = "0.8"
+futures-util = "0.3"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
