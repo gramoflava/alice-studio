@@ -140,6 +140,13 @@ struct VoiceExtractInput {
 }
 
 #[derive(Deserialize)]
+struct VoiceTuneInput {
+    #[serde(default)]
+    current_rules: String,
+    instruction: String,
+}
+
+#[derive(Deserialize)]
 struct ResumeSessionInput {
     id: String,
 }
@@ -307,6 +314,7 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/voices/promote", post(api_promote_voice))
         .route("/api/voice/sample", post(api_voice_sample))
         .route("/api/voice/extract", post(api_voice_extract))
+        .route("/api/voice/tune", post(api_voice_tune))
         .route("/api/config", get(api_get_config).post(api_save_config))
         .route("/api/models", post(api_fetch_models))
         .route("/api/doctor", get(api_doctor))
@@ -1426,6 +1434,32 @@ async fn api_voice_extract(
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(serde_json::json!({ "voice_rules": rules })))
+}
+
+async fn api_voice_tune(
+    Json(input): Json<VoiceTuneInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let rules = ops::tune_voice(&cfg, &input.current_rules, &input.instruction)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let suggested = rules
+        .lines()
+        .find(|l| l.starts_with('#'))
+        .map(|h| {
+            h.trim_start_matches('#')
+                .trim()
+                .trim_start_matches("Voice:")
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "voice_rules": rules,
+        "suggested_name": suggested
+    })))
 }
 
 #[allow(dead_code)]

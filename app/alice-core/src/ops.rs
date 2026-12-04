@@ -278,3 +278,54 @@ Output ONLY clean markdown in this exact template:
     let resp = client.chat_once(&req).await?;
     Ok(resp.content)
 }
+
+/// Creates a new voice pack or revises an existing one from a plain-language author instruction
+/// (e.g. "too dense, shorter sentences and drier humor").
+pub async fn tune_voice(
+    config: &Config,
+    current_rules: &str,
+    instruction: &str,
+) -> Result<String> {
+    let sys = "\
+You are Alice, a literary voice designer.
+Given optional existing Voice Rules and the writer's direction (either to create a brand-new voice
+from scratch or to adjust an existing voice, e.g. 'too dense, more air, drier dialogue'),
+return the complete updated Voice Pack in clean markdown.
+
+Rules:
+- Keep every line concrete and imitable — never vague vibe-words ('lyrical, haunting, evocative').
+- Preserve existing rules that the writer did not ask to change.
+- Output ONLY the markdown Voice Pack (no preamble, no explanation) in this shape:
+
+# Voice: <Concise Descriptive Name>
+
+- **POV & tense:** ...
+- **Rhythm:** ...
+- **Paragraphs:** ...
+- **Dialogue / Format:** ...
+- **Attention:** ...
+- **Does:** ...
+- **Never:** ...";
+
+    let user = if current_rules.trim().is_empty() {
+        format!("Create a new voice pack from this direction:\n\n{}", instruction.trim())
+    } else {
+        format!(
+            "Current Voice Rules:\n{}\n\nWriter's adjustment:\n{}",
+            current_rules.trim(),
+            instruction.trim()
+        )
+    };
+
+    let client = LlmClient::new(&config.endpoint, &config.api_key);
+    let pcfg = config.persona(Persona::Alice);
+    let req = ChatRequest {
+        model: pcfg.model.clone(),
+        messages: vec![Message::system(sys), Message::user(user)],
+        tools: Vec::new(),
+        temperature: 0.45,
+        max_tokens: 1200,
+    };
+    let resp = client.chat_once(&req).await?;
+    Ok(resp.content)
+}

@@ -92,10 +92,15 @@
           </summary>
           <div class="acc__body">
             <div class="alice-nav-list" id="voiceList"></div>
-            <button class="btn" id="openVoicesBtn" style="width:100%;">
-              <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-              <span>Pull / New Voice</span>
-            </button>
+            <div style="display:flex;gap:var(--space-1);">
+              <button class="btn btn--primary" id="newVoiceDirectBtn" style="flex:1;">
+                <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                <span>New</span>
+              </button>
+              <button class="btn" id="openVoicesBtn" style="flex:1;">
+                <span>Pull</span>
+              </button>
+            </div>
           </div>
         </details>
       </div>
@@ -245,7 +250,10 @@
 <!-- Voice Builder Dialog -->
 <dialog id="voiceBuilderModal" class="alice-dlg--wide">
   <div class="dlg__head alice-dlg-head-row">
-    <span>Voice Builder <span class="tag" id="vbTitle"></span></span>
+    <div style="display:flex;align-items:center;gap:var(--space-2);flex:1;min-width:220px;">
+      <span>Voice Builder</span>
+      <input class="input" type="text" id="vbNameInput" placeholder="Voice name (e.g. ship-log)" style="max-width:240px;font-family:var(--font-mono);font-size:var(--text-sm);" />
+    </div>
     <div style="display:flex;gap:var(--space-1);flex-wrap:wrap;">
       <input type="file" id="vbUploadInput" accept=".md,.txt" style="display:none;" />
       <button class="btn" id="vbUploadBtn">
@@ -260,8 +268,13 @@
   <div class="dlg__body">
     <div class="alice-vb-grid">
       <div class="alice-vb-col">
-        <div class="eyebrow">Voice Rules / Prompt</div>
-        <textarea class="input alice-code-editor" id="vbRules" style="min-height:260px;flex:1;"></textarea>
+        <div class="eyebrow">Ask Alice to Create or Tune</div>
+        <div style="display:flex;gap:var(--space-2);">
+          <input class="input" type="text" id="vbTuneInput" placeholder="e.g. &quot;No, too dense — shorter sentences, more air&quot; or &quot;Dry ship log&quot;" />
+          <button class="btn btn--primary" id="vbTuneBtn">Ask Alice</button>
+        </div>
+        <div class="eyebrow" style="margin-top:var(--space-1);">Voice Rules / Prompt</div>
+        <textarea class="input alice-code-editor" id="vbRules" style="min-height:220px;flex:1;"></textarea>
         <div class="eyebrow">Sample Scene Prompt</div>
         <textarea class="input" id="vbSamplePrompt" rows="3">A traveler steps off a night train into an unfamiliar harbor town during light rain, carrying a battered brass case.</textarea>
       </div>
@@ -273,7 +286,7 @@
             <span>Regenerate Sample</span>
           </button>
         </div>
-        <div class="alice-vb-output" id="vbOutput"><span class="hint">Click <strong>Regenerate Sample</strong> to test this voice on the scene prompt.</span></div>
+        <div class="alice-vb-output" id="vbOutput"><span class="hint">Describe the voice to Alice or edit the rules on the left, then click <strong>Regenerate Sample</strong>.</span></div>
         <div class="hint" id="vbStatus"></div>
       </div>
     </div>
@@ -302,15 +315,14 @@
 
 <!-- Voices Library Dialog -->
 <dialog id="voicesModal">
-  <div class="dlg__head">Voices — Pull or Create</div>
+  <div class="dlg__head alice-dlg-head-row">
+    <span>Voice Library</span>
+    <button class="btn btn--primary" id="libNewVoiceBtn">
+      <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+      <span>New Voice in Builder</span>
+    </button>
+  </div>
   <div class="dlg__body">
-    <div class="field">
-      <label for="newVoiceSlug">Create a new voice in this book</label>
-      <div style="display:flex;gap:var(--space-2);">
-        <input class="input" type="text" id="newVoiceSlug" placeholder="e.g. system-report, ship-log, letter" />
-        <button class="btn btn--primary" id="createVoiceBtn">Create</button>
-      </div>
-    </div>
     <div class="eyebrow">Personal Voices (custom/voices/)</div>
     <div id="personalVoicesLib"></div>
     <div class="eyebrow">System Voices (studio/voices/)</div>
@@ -897,20 +909,36 @@ async function saveCurrentFile() {
   await loadBooks(true);
 }
 
-function openVoiceBuilder() {
+function openVoiceBuilder(isNew = false) {
+  if (isNew) {
+    state.activeVoice = null;
+    $('vbNameInput').value = '';
+    $('vbNameInput').disabled = false;
+    $('vbRules').value = '';
+    $('vbTuneInput').value = '';
+    $('vbOutput').innerHTML = '<span class="hint">Describe the voice to Alice above (or upload a reference file), then click <strong>Regenerate Sample</strong>.</span>';
+    $('vbStatus').textContent = '';
+    $('vbSaveBtn').style.display = state.activeBook ? 'inline-flex' : 'none';
+    $('vbPromoteBtn').style.display = 'inline-flex';
+    $('voiceBuilderModal').showModal();
+    $('vbTuneInput').focus();
+    return;
+  }
   if (!state.activeVoice) return;
-  $('vbTitle').textContent = state.activeVoice.rel_path;
+  $('vbNameInput').value = state.activeVoice.slug || '';
+  $('vbNameInput').disabled = true;
   $('vbRules').value = state.activeFileRaw;
+  $('vbTuneInput').value = '';
   $('vbStatus').textContent = '';
   const editable = state.activeVoice.scope !== 'system';
   $('vbSaveBtn').style.display = editable ? 'inline-flex' : 'none';
-  $('vbPromoteBtn').style.display = state.activeVoice.scope === 'book' ? 'inline-flex' : 'none';
+  $('vbPromoteBtn').style.display = 'inline-flex';
   $('voiceBuilderModal').showModal();
+  $('vbTuneInput').focus();
 }
 
 function openVoicesModal() {
   $('voiceModalStatus').textContent = '';
-  $('newVoiceSlug').value = '';
   const renderLib = (containerId, list, emptyMsg) => {
     const c = $(containerId);
     c.innerHTML = '';
@@ -1134,53 +1162,105 @@ $('newSessionBtn').onclick = async () => {
   showToast('New session started');
 };
 
+$('newVoiceDirectBtn').onclick = () => openVoiceBuilder(true);
+$('libNewVoiceBtn').onclick = () => { $('voicesModal').close(); openVoiceBuilder(true); };
 $('openVoicesBtn').onclick = openVoicesModal;
 $('closeVoicesBtn').onclick = () => $('voicesModal').close();
-$('createVoiceBtn').onclick = async () => {
-  const slug = $('newVoiceSlug').value.trim();
-  if (!slug || !state.activeBook) return;
-  const r = await fetch('/api/voices/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ book: state.activeBook, slug }),
-  });
-  if (!r.ok) { $('voiceModalStatus').textContent = await r.text(); return; }
-  const created = await r.json();
-  await loadVoices();
-  $('voicesModal').close();
-  await openFile(created.rel_path, true, created);
-  openVoiceBuilder();
+
+$('openBuilderBtn').onclick = () => openVoiceBuilder(false);
+$('vbCloseBtn').onclick = () => $('voiceBuilderModal').close();
+
+async function runVoiceTune() {
+  const instruction = $('vbTuneInput').value.trim();
+  if (!instruction) return;
+  $('vbTuneBtn').disabled = true;
+  $('vbStatus').textContent = 'Alice is shaping the voice…';
+  try {
+    const r = await fetch('/api/voice/tune', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        current_rules: $('vbRules').value,
+        instruction,
+      }),
+    });
+    if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+    const d = await r.json();
+    $('vbRules').value = d.voice_rules || '';
+    if (!$('vbNameInput').value.trim() && d.suggested_name) {
+      $('vbNameInput').value = d.suggested_name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '');
+    }
+    $('vbTuneInput').value = '';
+    $('vbStatus').textContent = 'Voice updated — click Regenerate Sample to hear it, or give another tweak.';
+  } finally {
+    $('vbTuneBtn').disabled = false;
+  }
+}
+$('vbTuneBtn').onclick = runVoiceTune;
+$('vbTuneInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); runVoiceTune(); }
+});
+
+function inferVoiceSlug() {
+  const typed = $('vbNameInput').value.trim();
+  if (typed) return typed;
+  const heading = ($('vbRules').value.split('\n').find(l => l.startsWith('#')) || '')
+    .replace(/^#+\s*/, '').replace(/^Voice:\s*/i, '').trim();
+  return heading || 'custom-voice';
+}
+
+$('vbSaveBtn').onclick = async () => {
+  const content = $('vbRules').value;
+  if (!content.trim()) { $('vbStatus').textContent = 'Voice rules are empty.'; return; }
+  $('vbStatus').textContent = 'Saving voice…';
+  if (state.activeVoice) {
+    const r = await fetch('/api/voices/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: state.activeVoice.rel_path, content }),
+    });
+    if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+    state.activeFileRaw = content;
+    $('vbStatus').textContent = 'Saved.';
+    showToast('Voice saved');
+    await loadVoices();
+    await openFile(state.activeVoice.rel_path, true, state.activeVoice);
+  } else {
+    if (!state.activeBook) { $('vbStatus').textContent = 'Select a book first (or click Save Personal).'; return; }
+    const slug = inferVoiceSlug();
+    const r = await fetch('/api/voices/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: state.activeBook, slug, content }),
+    });
+    if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
+    const created = await r.json();
+    state.activeVoice = created;
+    state.activeFileRaw = content;
+    $('vbNameInput').value = created.slug;
+    $('vbNameInput').disabled = true;
+    $('vbStatus').textContent = `Saved as ${created.rel_path}`;
+    showToast(`Saved ${created.slug}`);
+    await loadVoices();
+    await openFile(created.rel_path, true, created);
+  }
 };
 
-$('openBuilderBtn').onclick = openVoiceBuilder;
-$('vbCloseBtn').onclick = () => $('voiceBuilderModal').close();
-$('vbSaveBtn').onclick = async () => {
-  if (!state.activeVoice) return;
-  $('vbStatus').textContent = 'Saving voice…';
+$('vbPromoteBtn').onclick = async () => {
+  const content = $('vbRules').value;
+  if (!content.trim()) { $('vbStatus').textContent = 'Voice rules are empty.'; return; }
+  const slug = (state.activeVoice?.slug || inferVoiceSlug()).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'custom-voice';
   const r = await fetch('/api/voices/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: state.activeVoice.rel_path, content: $('vbRules').value }),
-  });
-  if (!r.ok) { $('vbStatus').textContent = 'Error: ' + await r.text(); return; }
-  state.activeFileRaw = $('vbRules').value;
-  $('vbStatus').textContent = 'Saved.';
-  showToast('Voice saved');
-  await loadVoices();
-  await openFile(state.activeVoice.rel_path, true, state.activeVoice);
-};
-$('vbPromoteBtn').onclick = async () => {
-  if (!state.activeVoice) return;
-  const r = await fetch('/api/voices/promote', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source_path: state.activeVoice.rel_path }),
+    body: JSON.stringify({ path: `custom/voices/${slug}.md`, content }),
   });
   if (r.ok) {
-    const saved = await r.json();
-    $('vbStatus').textContent = `Saved to Personal (${saved.rel_path})`;
-    showToast(`Saved ${saved.slug} to Personal`);
+    $('vbStatus').textContent = `Saved to Personal (custom/voices/${slug}.md)`;
+    showToast(`Saved ${slug} to Personal`);
     await loadVoices();
+  } else {
+    $('vbStatus').textContent = 'Error: ' + await r.text();
   }
 };
 $('vbRegenBtn').onclick = async () => {

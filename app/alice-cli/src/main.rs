@@ -124,6 +124,18 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Create or adjust a voice pack with Alice from a plain-language instruction
+    VoiceTune {
+        /// Plain-language instruction (e.g. "too dense, shorter sentences")
+        #[arg(long)]
+        instruction: String,
+        /// Existing voice file to adjust (omit to create from scratch)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Optional output path (overwrites --file if omitted and --file was given, else stdout)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -469,6 +481,32 @@ async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
                 println!("Extracted voice saved to {}", p.display());
             } else {
                 println!("{pack}");
+            }
+            Ok(())
+        }
+        Cmd::VoiceTune {
+            instruction,
+            file,
+            out,
+        } => {
+            let cfg = Config::load()?
+                .ok_or_else(|| anyhow::anyhow!("No config found; run `alice-studio --setup`."))?;
+            let current = match &file {
+                Some(f) => std::fs::read_to_string(f)?,
+                None => String::new(),
+            };
+            let updated = ops::tune_voice(&cfg, &current, &instruction).await?;
+            let target = out.or(file);
+            if let Some(p) = target {
+                if let Some(parent) = p.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(&p, &updated)?;
+                println!("Tuned voice saved to {}", p.display());
+            } else {
+                println!("{updated}");
             }
             Ok(())
         }
