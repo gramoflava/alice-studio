@@ -560,6 +560,11 @@ html.theme-dark[data-accent='alice'] {
 
 /* ── Dialog layouts ──────────────────────────────────────────────────────── */
 
+dialog {
+  margin: auto;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
 .alice-dlg--wide { max-width: 940px; }
 .alice-dlg-head-row {
   display: flex;

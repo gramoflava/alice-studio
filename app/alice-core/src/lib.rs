@@ -1,6 +1,7 @@
 pub mod config;
 pub mod custom;
 pub mod engine;
+pub mod epub;
 pub mod lint;
 pub mod llm;
 pub mod ops;

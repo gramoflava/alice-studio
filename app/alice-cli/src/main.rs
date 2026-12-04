@@ -1,4 +1,4 @@
-use alice_core::{custom, lint, ops};
+use alice_core::{custom, epub, lint, ops};
 use alice_core::{
     Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig, PersonasConfig,
     Session,
@@ -70,6 +70,12 @@ enum Cmd {
         book_dir: PathBuf,
         #[arg(short, long)]
         output: Option<PathBuf>,
+    },
+    /// Export a book (chapters + embedded images) to a standard .epub file
+    Epub {
+        book_dir: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
     },
     /// List saved chat sessions
     Sessions,
@@ -349,6 +355,23 @@ async fn run_subcommand(cmd: Cmd, root_arg: Option<PathBuf>) -> Result<()> {
             } else {
                 print!("{compiled}");
             }
+            Ok(())
+        }
+        Cmd::Epub { book_dir, output } => {
+            let res = epub::compile_epub(&book_dir)?;
+            if let Some(p) = output.parent() {
+                if !p.as_os_str().is_empty() {
+                    std::fs::create_dir_all(p)?;
+                }
+            }
+            std::fs::write(&output, &res.bytes)?;
+            println!(
+                "Exported EPUB: {} chapters, {} words, {} image(s) -> {}",
+                res.chapters,
+                res.words,
+                res.images,
+                output.display()
+            );
             Ok(())
         }
         Cmd::Sessions => {

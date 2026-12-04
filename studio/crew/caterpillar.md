@@ -27,17 +27,28 @@ current world state).
      replacement.
    - Report every real contradiction clearly (`Timeline/State says X; Chapter N
      says Y`). Do not silently invent canon to smooth over a conflict.
-3. **Draft the `Timeline.md` append block** (one concise chronological entry):
-   ```markdown
+3. **Draft the `Timeline.md` append block** inside a fenced block labeled
+   `timeline-append` (the harness auto-appends this to `Timeline.md`):
+   ````markdown
+   ```timeline-append
    ## Chapter NN — <Title> [<in-story day/time>]
    - <telegraphic hard fact, ≤15 words, precise nouns>
    - <state change, arrival, departure, discovery, or loss>
    ```
+   ````
    Never delete or rewrite earlier `Timeline.md` entries. For revisions, append
    a `### Revision (<YYYY-MM-DD>) — Chapter NN` note superseding the changed
    fact.
 4. **Draft the updated `State.md`** (~1 page, rewritten cleanly so it never
-   bloats across 20+ chapters):
+   bloats across 20+ chapters) inside a fenced block labeled `state-replace`
+   (the harness auto-writes this to `State.md`):
+   ````markdown
+   ```state-replace
+   # <Book Title> — Living State
+   ...
+   ```
+   ````
+   Include:
    - **Where We Are** — last chapter finished, current date/time/weather,
      location of each active character.
    - **Conditions & Gear** — injuries, fatigue, broken or degraded equipment,

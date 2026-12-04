@@ -314,10 +314,25 @@ impl Engine {
                     summary: preview,
                 });
                 if persona == Persona::Caterpillar {
-                    format!(
-                        "{}\n\n[Harness reminder: actually persist Caterpillar's Timeline.md and State.md updates using write_file before replying to the user.]",
-                        resp.content
-                    )
+                    let saved = auto_persist_caterpillar(&self.workspace_root, &files, &resp.content);
+                    if !saved.is_empty() {
+                        let summary = format!("Auto-saved {}", saved.join(", "));
+                        let _ = tx.send(EngineEvent::ToolDone {
+                            name: "caterpillar-autosave".into(),
+                            summary: summary.clone(),
+                            ok: true,
+                        });
+                        format!(
+                            "{}\n\n[Harness auto-persisted: {} — already updated on disk; no need to rewrite unless fixing a contradiction.]",
+                            resp.content,
+                            saved.join(", ")
+                        )
+                    } else {
+                        format!(
+                            "{}\n\n[Harness reminder: actually persist Caterpillar's Timeline.md and State.md updates using write_file before replying to the user.]",
+                            resp.content
+                        )
+                    }
                 } else {
                     resp.content
                 }
@@ -471,4 +486,98 @@ fn first_line_preview(s: &str, max_chars: usize) -> String {
         out.push('…');
     }
     out
+}
+
+fn infer_book_dir_from_files(files: &[String]) -> Option<String> {
+    for f in files {
+        let norm = f.replace('\\', "/");
+        if let Some(rest) = norm.strip_prefix("Books/") {
+            if let Some((book, _)) = rest.split_once('/') {
+                if !book.trim().is_empty() {
+                    return Some(format!("Books/{book}"));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_fenced_block(text: &str, lang: &str) -> Option<String> {
+    let open = format!("```{lang}");
+    let mut in_block = false;
+    let mut buf = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if !in_block {
+            if t.eq_ignore_ascii_case(&open) {
+                in_block = true;
+            }
+        } else if t.starts_with("```") {
+            let joined = buf.join("\n").trim().to_string();
+            return if joined.is_empty() { None } else { Some(joined) };
+        } else {
+            buf.push(line);
+        }
+    }
+    None
+}
+
+fn auto_persist_caterpillar(workspace_root: &PathBuf, files: &[String], reply: &str) -> Vec<String> {
+    let Some(book_rel) = infer_book_dir_from_files(files) else {
+        return Vec::new();
+    };
+    let mut saved = Vec::new();
+
+    if let Some(tl_block) = extract_fenced_block(reply, "timeline-append") {
+        let rel = format!("{book_rel}/Timeline.md");
+        if let Ok(dest) = tools::resolve_safe_path(workspace_root, &rel) {
+            let existing = fs::read_to_string(&dest).unwrap_or_default();
+            let sep = if existing.ends_with('\n') || existing.is_empty() {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            let updated = format!("{existing}{sep}{tl_block}\n");
+            if fs::write(&dest, updated).is_ok() {
+                saved.push(rel);
+            }
+        }
+    }
+
+    if let Some(state_block) = extract_fenced_block(reply, "state-replace") {
+        let rel = format!("{book_rel}/State.md");
+        if let Ok(dest) = tools::resolve_safe_path(workspace_root, &rel) {
+            if fs::write(&dest, format!("{state_block}\n")).is_ok() {
+                saved.push(rel);
+            }
+        }
+    }
+
+    saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn auto_persists_caterpillar_fenced_blocks() {
+        let tmp = TempDir::new().unwrap();
+        let book_dir = tmp.path().join("Books/Demo");
+        fs::create_dir_all(&book_dir).unwrap();
+        fs::write(book_dir.join("Timeline.md"), "# Timeline\n\n- Seed\n").unwrap();
+        fs::write(book_dir.join("State.md"), "# State\nold\n").unwrap();
+
+        let reply = "Audit: Clean.\n\n```timeline-append\n## Chapter 01 — Dawn [Day 1]\n- Radio broke.\n```\n\n```state-replace\n# Demo — Living State\n- Radio broken since C1.\n```\n";
+        let files = vec!["Books/Demo/State.md".into(), "Books/Demo/01 - Dawn.md".into()];
+        let saved = auto_persist_caterpillar(&tmp.path().to_path_buf(), &files, reply);
+        assert_eq!(saved.len(), 2);
+
+        let tl = fs::read_to_string(book_dir.join("Timeline.md")).unwrap();
+        assert!(tl.contains("Radio broke."));
+        let st = fs::read_to_string(book_dir.join("State.md")).unwrap();
+        assert!(st.contains("Radio broken since C1."));
+        assert!(!st.contains("old"));
+    }
 }

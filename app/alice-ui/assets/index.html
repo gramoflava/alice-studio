@@ -111,11 +111,15 @@
         <div class="btn-pair" style="width:100%;">
           <button type="button" id="copyBookBtn" style="flex:1;" title="Copy compiled Markdown">
             <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M8 8m0 2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z"/><path d="M16 8v-2a2 2 0 0 0 -2 -2h-8a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h2"/></svg>
-            <span>Copy .md</span>
+            <span>Copy</span>
           </button>
           <button type="button" id="exportBtn" style="flex:1;" title="Download compiled Markdown">
             <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4v12"/></svg>
-            <span>Download</span>
+            <span>.md</span>
+          </button>
+          <button type="button" id="epubBtn" style="flex:1;" title="Download EPUB for Kindle / Apple Books">
+            <svg class="icon icon--sm" viewBox="0 0 24 24"><path d="M3 19a9 9 0 0 1 9 0a9 9 0 0 1 9 0"/><path d="M3 6a9 9 0 0 1 9 0a9 9 0 0 1 9 0"/><path d="M3 6l0 13"/><path d="M12 6l0 13"/><path d="M21 6l0 13"/></svg>
+            <span>.epub</span>
           </button>
         </div>
       </div>
@@ -185,6 +189,7 @@
             </button>
           </div>
         </div>
+        <select id="sessionSelect" aria-label="Chat session" style="width:100%;font-family:var(--font-mono);font-size:var(--text-xs);"></select>
         <div class="alice-ctx-row">
           <span id="ctxText">~0 / 64k</span>
           <div class="alice-ctx-track"><div class="alice-ctx-fill" id="ctxFill"></div></div>
@@ -809,6 +814,7 @@ async function sendChat(text) {
     $('sendBtn').disabled = false;
     setLiveStatus(`Alice · ${state.config?.alice_model || 'idle'}`, false);
     if (touchedDisk) await loadBooks(true);
+    await loadSessions($('sessionSelect').value);
   }
 }
 
@@ -960,6 +966,82 @@ $('copyBookBtn').onclick = async () => {
 $('exportBtn').onclick = () => {
   if (state.activeBook) window.location.href = '/api/compile?name=' + encodeURIComponent(state.activeBook);
 };
+$('epubBtn').onclick = () => {
+  if (state.activeBook) window.location.href = '/api/epub?name=' + encodeURIComponent(state.activeBook);
+};
+
+function renderSessionMessages(view) {
+  const feed = $('chatFeed');
+  feed.innerHTML = '';
+  if (!view.items || !view.items.length) {
+    feed.innerHTML = `<div class="solid alice-msg alice-msg--alice"><div class="alice-msg-who"><span>Alice</span><span class="mono">${escapeHtml(state.config?.alice_model || '')}</span></div><p>Open any book on the left to read along, select text to quote or send to Seven, or tell me what we're writing next.</p></div>`;
+  } else {
+    for (const it of view.items) {
+      if (it.role === 'user') {
+        const el = document.createElement('div');
+        el.className = 'alice-msg alice-msg--user';
+        el.textContent = it.text;
+        feed.appendChild(el);
+      } else if (it.role === 'alice') {
+        const el = document.createElement('div');
+        el.className = 'solid alice-msg alice-msg--alice';
+        el.innerHTML = `<div class="alice-msg-who"><span>Alice</span><span class="mono">${escapeHtml(state.config?.alice_model || '')}</span></div><div>${renderMarkdown(it.text, state.activeBook)}</div>`;
+        feed.appendChild(el);
+      } else {
+        const el = document.createElement('div');
+        el.className = 'alice-activity' + (it.role === 'crew' ? ' alice-activity--crew' : '');
+        el.textContent = it.text;
+        feed.appendChild(el);
+      }
+    }
+  }
+  updateCtxBar(view.est_tokens || 0);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function loadSessions(activeId = null) {
+  const res = await fetch('/api/sessions');
+  if (!res.ok) return;
+  const list = await res.json();
+  const sel = $('sessionSelect');
+  sel.innerHTML = '';
+  if (activeId && !list.some(s => s.id === activeId)) {
+    const opt = document.createElement('option');
+    opt.value = activeId;
+    opt.textContent = 'New session (unsaved)';
+    sel.appendChild(opt);
+  }
+  for (const s of list.slice(0, 25)) {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = `${s.id} (${s.message_count} msgs)`;
+    sel.appendChild(opt);
+  }
+  if (activeId) sel.value = activeId;
+}
+
+async function loadActiveSession() {
+  const res = await fetch('/api/session');
+  if (!res.ok) return;
+  const view = await res.json();
+  renderSessionMessages(view);
+  await loadSessions(view.id);
+}
+
+$('sessionSelect').onchange = async (e) => {
+  const id = e.target.value;
+  if (!id) return;
+  const res = await fetch('/api/session/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  if (res.ok) {
+    const view = await res.json();
+    renderSessionMessages(view);
+    showToast(`Resumed ${id}`);
+  }
+};
 
 $('sendBtn').onclick = () => {
   const val = $('chatInput').value;
@@ -985,9 +1067,10 @@ $('compactBtn').onclick = async () => {
   }
 };
 $('newSessionBtn').onclick = async () => {
-  await fetch('/api/session/new', { method: 'POST' });
-  $('chatFeed').innerHTML = `<div class="solid alice-msg alice-msg--alice"><div class="alice-msg-who"><span>Alice</span><span class="mono">${escapeHtml(state.config?.alice_model || '')}</span></div><p>Fresh session started. Durable book memory in Bible.md, State.md, and Timeline.md is intact.</p></div>`;
-  updateCtxBar(0);
+  const r = await fetch('/api/session/new', { method: 'POST' });
+  const d = r.ok ? await r.json() : {};
+  renderSessionMessages({ id: d.session_id || '', est_tokens: 0, items: [] });
+  await loadSessions(d.session_id);
   showToast('New session started');
 };
 
@@ -1207,7 +1290,7 @@ $('saveSettingsBtn').onclick = async () => {
   await loadBooks(true);
 };
 
-loadConfig();
+loadConfig().then(loadActiveSession);
 loadBooks(false);
 </script>
 </body>

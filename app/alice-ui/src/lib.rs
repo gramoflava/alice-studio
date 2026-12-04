@@ -1,6 +1,6 @@
 use alice_core::{
-    custom, lint, ops, Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona, PersonaConfig,
-    PersonasConfig, Session,
+    custom, epub, lint, ops, Config, CustomLayer, Engine, EngineEvent, LlmClient, Persona,
+    PersonaConfig, PersonasConfig, Session,
 };
 use anyhow::Result;
 use axum::{
@@ -133,6 +133,24 @@ struct VoiceExtractInput {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct ResumeSessionInput {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct UiChatItem {
+    role: String, // "user" | "alice" | "tool" | "crew"
+    text: String,
+}
+
+#[derive(Serialize)]
+struct SessionView {
+    id: String,
+    est_tokens: usize,
+    items: Vec<UiChatItem>,
+}
+
 #[derive(Serialize)]
 struct VoiceInfo {
     slug: String,
@@ -246,7 +264,11 @@ struct SsePayload {
 pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<()> {
     let initial_engine = match Config::load()? {
         Some(cfg) => {
-            let session = Session::create("Studio UI session")?;
+            let session = match Session::list_all().ok().and_then(|v| v.into_iter().next()) {
+                Some(meta) => Session::load(&meta.id)
+                    .unwrap_or_else(|_| Session::create("Studio UI session").expect("session")),
+                None => Session::create("Studio UI session")?,
+            };
             Engine::new(workspace.clone(), cfg, session).ok()
         }
         None => None,
@@ -270,6 +292,7 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/asset", get(api_serve_asset))
         .route("/api/images/upload", post(api_upload_image))
         .route("/api/compile", get(api_compile_book))
+        .route("/api/epub", get(api_compile_epub))
         .route("/api/voices", get(api_list_voices))
         .route("/api/voices/import", post(api_import_voice))
         .route("/api/voices/create", post(api_create_voice))
@@ -280,6 +303,9 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/config", get(api_get_config).post(api_save_config))
         .route("/api/models", post(api_fetch_models))
         .route("/api/doctor", get(api_doctor))
+        .route("/api/sessions", get(api_list_sessions))
+        .route("/api/session", get(api_get_session))
+        .route("/api/session/resume", post(api_resume_session))
         .route("/api/session/new", post(api_new_session))
         .route("/api/compact", post(api_compact))
         .route("/api/chat", post(api_chat_stream))
@@ -503,6 +529,31 @@ async fn api_compile_book(
     }
 }
 
+async fn api_compile_epub(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<BookQuery>,
+) -> Response {
+    let rel = format!("Books/{}", q.name);
+    let Ok(dir) = alice_core::tools::resolve_safe_path(&state.workspace, &rel) else {
+        return (StatusCode::BAD_REQUEST, "invalid book name").into_response();
+    };
+    match epub::compile_epub(&dir) {
+        Ok(res) => {
+            let safe_name = q.name.replace('"', "");
+            let disp = format!("attachment; filename=\"{safe_name}.epub\"");
+            (
+                [
+                    (header::CONTENT_TYPE, "application/epub+zip".to_string()),
+                    (header::CONTENT_DISPOSITION, disp),
+                ],
+                res.bytes,
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
 async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> {
     let custom = CustomLayer::load(&state.workspace).unwrap_or_default();
     let guard = state.engine.lock().await;
@@ -634,6 +685,108 @@ async fn api_doctor(State(state): State<Arc<AppState>>) -> Json<Vec<serde_json::
         .map(|c| serde_json::json!({ "level": c.level, "title": c.title, "detail": c.detail }))
         .collect();
     Json(items)
+}
+
+fn build_session_view(eng: &Engine) -> SessionView {
+    let mut items = Vec::new();
+    for m in &eng.session.messages {
+        match m.role.as_str() {
+            "user" => {
+                if let Some(c) = &m.content {
+                    if c.starts_with("[Earlier session summary]") {
+                        items.push(UiChatItem {
+                            role: "tool".into(),
+                            text: "compacted · earlier turns summarized".into(),
+                        });
+                    } else {
+                        // Strip internal UI prefix headers when displaying back to the user
+                        let clean = strip_ui_prompt_headers(c);
+                        if !clean.is_empty() {
+                            items.push(UiChatItem {
+                                role: "user".into(),
+                                text: clean,
+                            });
+                        }
+                    }
+                }
+            }
+            "assistant" => {
+                if let Some(c) = &m.content {
+                    if !c.trim().is_empty() {
+                        items.push(UiChatItem {
+                            role: "alice".into(),
+                            text: c.clone(),
+                        });
+                    }
+                }
+                if let Some(tcs) = &m.tool_calls {
+                    for tc in tcs {
+                        items.push(UiChatItem {
+                            role: if tc.function.name == "call_crew" {
+                                "crew".into()
+                            } else {
+                                "tool".into()
+                            },
+                            text: format!("{} {}", tc.function.name, tc.function.arguments.chars().take(80).collect::<String>()),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    SessionView {
+        id: eng.session.id.clone(),
+        est_tokens: eng.estimated_total_tokens(),
+        items,
+    }
+}
+
+fn strip_ui_prompt_headers(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("[Active book in UI:") {
+        if let Some((_, after)) = rest.split_once('\n') {
+            s = after.trim_start();
+        }
+    }
+    if let Some(idx) = s.rfind("\n---\n\n") {
+        if s.starts_with("[Active Voice Skill") || s.starts_with("[Selected passage") {
+            return s[idx + 6..].trim().to_string();
+        }
+    }
+    s.to_string()
+}
+
+async fn api_list_sessions() -> Json<Vec<alice_core::SessionMeta>> {
+    Json(Session::list_all().unwrap_or_default())
+}
+
+async fn api_get_session(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<SessionView>, (StatusCode, String)> {
+    let guard = state.engine.lock().await;
+    let Some(eng) = guard.as_ref() else {
+        return Ok(Json(SessionView {
+            id: String::new(),
+            est_tokens: 0,
+            items: Vec::new(),
+        }));
+    };
+    Ok(Json(build_session_view(eng)))
+}
+
+async fn api_resume_session(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ResumeSessionInput>,
+) -> Result<Json<SessionView>, (StatusCode, String)> {
+    let loaded = Session::load(&input.id)
+        .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
+    let mut guard = state.engine.lock().await;
+    let Some(eng) = guard.as_mut() else {
+        return Err((StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()));
+    };
+    eng.session = loaded;
+    Ok(Json(build_session_view(eng)))
 }
 
 async fn api_new_session(

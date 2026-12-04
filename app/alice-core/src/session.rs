@@ -43,6 +43,7 @@ pub struct Session {
     pub title: String,
     pub messages: Vec<Message>,
     path: PathBuf,
+    persisted: bool,
 }
 
 impl Session {
@@ -57,19 +58,14 @@ impl Session {
         let path = dir.join(format!("{id}.jsonl"));
         let created_at = Utc::now();
         let title = title.into();
-        let s = Self {
-            id: id.clone(),
-            created_at,
-            title: title.clone(),
-            messages: Vec::new(),
-            path,
-        };
-        s.write_record(&SessionRecord::Meta {
+        Ok(Self {
             id,
             created_at,
             title,
-        })?;
-        Ok(s)
+            messages: Vec::new(),
+            path,
+            persisted: false,
+        })
     }
 
     pub fn load(id: &str) -> Result<Self> {
@@ -111,6 +107,7 @@ impl Session {
             title,
             messages,
             path,
+            persisted: true,
         })
     }
 
@@ -131,6 +128,10 @@ impl Session {
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
             if let Ok(s) = Self::load(&id) {
+                if s.messages.is_empty() {
+                    let _ = fs::remove_file(&p);
+                    continue;
+                }
                 let updated_at = entry
                     .metadata()
                     .and_then(|m| m.modified())
@@ -149,7 +150,20 @@ impl Session {
         Ok(items)
     }
 
+    fn ensure_persisted(&mut self) -> Result<()> {
+        if !self.persisted {
+            self.write_record(&SessionRecord::Meta {
+                id: self.id.clone(),
+                created_at: self.created_at,
+                title: self.title.clone(),
+            })?;
+            self.persisted = true;
+        }
+        Ok(())
+    }
+
     pub fn push(&mut self, msg: Message) -> Result<()> {
+        self.ensure_persisted()?;
         self.write_record(&SessionRecord::Message {
             ts: Utc::now(),
             message: msg.clone(),
@@ -159,6 +173,7 @@ impl Session {
     }
 
     pub fn replace_with_compacted(&mut self, summary: String, keep_tail: Vec<Message>) -> Result<()> {
+        self.ensure_persisted()?;
         self.write_record(&SessionRecord::Compacted {
             ts: Utc::now(),
             summary: summary.clone(),

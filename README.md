@@ -143,6 +143,7 @@ This opens a single unified workspace in your browser on
 ./alice-studio --last -p "status"
 
 # CLI parity commands (every UI action is also scriptable by an agent)
+./alice-studio epub "Books/The Quiet Helm" -o /tmp/TheQuietHelm.epub
 ./alice-studio image-prompt "The Quiet Helm" --text "selected passage..."
 ./alice-studio attach-image "The Quiet Helm" ./scene.png
 ./alice-studio voice-sample studio/voices/system-report.md --prompt "Airlock fault."
