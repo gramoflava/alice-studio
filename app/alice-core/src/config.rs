@@ -155,6 +155,48 @@ pub fn is_sample_book(name: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SevenStylePreset {
+    pub id: String,
+    pub name: String,
+    pub preprompt: String,
+    #[serde(default)]
+    pub swatch: String,
+}
+
+pub fn default_seven_styles() -> Vec<SevenStylePreset> {
+    vec![
+        SevenStylePreset {
+            id: "editorial-pencil".into(),
+            name: "Editorial pencil sketch".into(),
+            preprompt: "Editorial graphite and charcoal pencil sketch on warm off-white cotton paper, expressive architectural hatching, subtle amber watercolor wash accent, literary bookplate illustration style, no text or watermarks.".into(),
+            swatch: "linear-gradient(135deg, #e7e2d8 0%, #9b9589 60%, #d49b54 100%)".into(),
+        },
+        SevenStylePreset {
+            id: "watercolor".into(),
+            name: "Watercolor".into(),
+            preprompt: "Loose atmospheric watercolor and ink-line illustration, wet-on-wet washes of slate indigo, sea-green, and rust ochre, visible cold-press paper grain, luminous rim light, delicate hand-drawn linework, no text.".into(),
+            swatch: "linear-gradient(135deg, #4f7cac 0%, #90b4ce 50%, #d9825b 100%)".into(),
+        },
+        SevenStylePreset {
+            id: "risograph".into(),
+            name: "Risograph print".into(),
+            preprompt: "Two-color risograph print on warm cream stock, deep teal and vermilion halftone grain, mid-century literary bookplate composition, crisp geometric shadows, no text.".into(),
+            swatch: "linear-gradient(135deg, #16697a 0%, #db504a 100%)".into(),
+        },
+        SevenStylePreset {
+            id: "cinematic-35mm".into(),
+            name: "Cinematic 35mm still".into(),
+            preprompt: "Anamorphic 35mm film still, muted tungsten practical lighting, subtle halation and fine Kodak Vision3 grain, lived-in practical set design, shallow depth of field, no text.".into(),
+            swatch: "linear-gradient(135deg, #1f2421 0%, #495867 55%, #e09f3e 100%)".into(),
+        },
+    ]
+}
+
+pub fn default_canvas_orientation() -> String {
+    "flow-horizontal".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     /// Legacy single-endpoint fields kept for backward-compat migration on load.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -169,6 +211,12 @@ pub struct Config {
     pub compact_ratio: f32,
     #[serde(default = "default_show_samples")]
     pub show_samples: bool,
+    /// `"flow-horizontal"` (Flow/Time horizontal, Location/Character vertical swimlanes)
+    /// or `"flow-vertical"` (Flow/Time vertical, Location/Character horizontal swimlanes).
+    #[serde(default = "default_canvas_orientation")]
+    pub canvas_orientation: String,
+    #[serde(default = "default_seven_styles")]
+    pub seven_styles: Vec<SevenStylePreset>,
     pub personas: PersonasConfig,
 }
 
@@ -227,6 +275,12 @@ impl Config {
         fill_gw(&mut self.personas.white_rabbit);
         if let Some(s) = &mut self.personas.seven {
             fill_gw(s);
+        }
+        if self.seven_styles.is_empty() {
+            self.seven_styles = default_seven_styles();
+        }
+        if self.canvas_orientation != "flow-horizontal" && self.canvas_orientation != "flow-vertical" {
+            self.canvas_orientation = default_canvas_orientation();
         }
     }
 
@@ -305,6 +359,24 @@ impl Config {
                 .as_ref()
                 .unwrap_or(&self.personas.alice),
         }
+    }
+
+    pub fn set_persona_model(&mut self, p: Persona, gateway: String, model: String) {
+        let fallback = self.personas.alice.clone();
+        let slot = match p {
+            Persona::Alice => &mut self.personas.alice,
+            Persona::Writer => self.personas.writer.get_or_insert(fallback),
+            Persona::Cheshire => &mut self.personas.cheshire,
+            Persona::Caterpillar => &mut self.personas.caterpillar,
+            Persona::WhiteRabbit => &mut self.personas.white_rabbit,
+            Persona::Seven => self.personas.seven.get_or_insert(fallback),
+        };
+        slot.gateway = gateway;
+        slot.model = model;
+    }
+
+    pub fn find_seven_style(&self, id: &str) -> Option<&SevenStylePreset> {
+        self.seven_styles.iter().find(|s| s.id == id)
     }
 
     pub fn gateway_for(&self, p: Persona) -> GatewayConfig {

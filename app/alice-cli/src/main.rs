@@ -258,7 +258,9 @@ fn spawn_event_printer(mut rx: mpsc::UnboundedReceiver<EngineEvent>) -> tokio::t
                     }
                     println!("  {} {} {}", "▸".cyan(), name.cyan(), summary.dimmed());
                 }
-                EngineEvent::ToolDone { name, summary, ok } => {
+                EngineEvent::ToolDone {
+                    name, summary, ok, ..
+                } => {
                     let mark = if ok {
                         "✓".green().to_string()
                     } else {
@@ -279,8 +281,27 @@ fn spawn_event_printer(mut rx: mpsc::UnboundedReceiver<EngineEvent>) -> tokio::t
                         detail.dimmed()
                     );
                 }
-                EngineEvent::CrewDone { role, summary } => {
+                EngineEvent::CrewDone { role, summary, .. } => {
                     println!("  {} {} {}", "✓".green(), role.yellow(), summary.dimmed());
+                }
+                EngineEvent::ModelUnavailable {
+                    persona,
+                    gateway,
+                    model,
+                    error,
+                } => {
+                    if in_text {
+                        println!();
+                        in_text = false;
+                    }
+                    println!(
+                        "  {} {} model {} on {} is unavailable: {}",
+                        "⚠".red(),
+                        persona.bold(),
+                        model.red(),
+                        gateway.dimmed(),
+                        error.dimmed()
+                    );
                 }
                 EngineEvent::Compacted {
                     before_messages,
@@ -720,6 +741,14 @@ async fn run_setup() -> Result<Config> {
         context_window,
         compact_ratio: 0.65,
         show_samples,
+        canvas_orientation: existing
+            .as_ref()
+            .map(|c| c.canvas_orientation.clone())
+            .unwrap_or_else(alice_core::default_canvas_orientation),
+        seven_styles: existing
+            .as_ref()
+            .map(|c| c.seven_styles.clone())
+            .unwrap_or_else(alice_core::default_seven_styles),
         personas: PersonasConfig {
             alice,
             writer: Some(writer),

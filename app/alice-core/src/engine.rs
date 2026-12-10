@@ -27,6 +27,8 @@ pub enum EngineEvent {
         name: String,
         summary: String,
         ok: bool,
+        request: Option<String>,
+        response: Option<String>,
     },
     CrewStart {
         role: String,
@@ -35,7 +37,16 @@ pub enum EngineEvent {
     },
     CrewDone {
         role: String,
+        model: String,
         summary: String,
+        request: Option<String>,
+        response: Option<String>,
+    },
+    ModelUnavailable {
+        persona: String,
+        gateway: String,
+        model: String,
+        error: String,
     },
     Compacted {
         before_messages: usize,
@@ -116,12 +127,28 @@ impl Engine {
             };
 
             let tx_tok = tx.clone();
-            let resp = self
+            let resp = match self
                 .client
                 .chat_stream(&req, move |tok| {
                     let _ = tx_tok.send(EngineEvent::Token(tok));
                 })
-                .await?;
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if crate::llm::is_model_unavailable_error(&msg) {
+                        let gw = self.config.gateway_for(Persona::Alice);
+                        let _ = tx.send(EngineEvent::ModelUnavailable {
+                            persona: "alice".into(),
+                            gateway: gw.name,
+                            model: alice_cfg.model.clone(),
+                            error: msg.clone(),
+                        });
+                    }
+                    return Err(e);
+                }
+            };
 
             if resp.finish_reason.as_deref() == Some("length") {
                 let _ = tx.send(EngineEvent::Warning(
@@ -193,13 +220,17 @@ impl Engine {
                             other => Err(anyhow::anyhow!("unknown tool: {other}")),
                         }
                     };
+                    let req_preview = serde_json::to_string_pretty(&args).ok();
                     match exec_res {
                         Ok(out) => {
                             let brief = first_line_preview(&out, 100);
+                            let resp_preview: String = out.chars().take(1800).collect();
                             let _ = tx.send(EngineEvent::ToolDone {
                                 name: name.to_string(),
                                 summary: brief,
                                 ok: true,
+                                request: req_preview,
+                                response: Some(resp_preview),
                             });
                             out
                         }
@@ -209,6 +240,8 @@ impl Engine {
                                 name: name.to_string(),
                                 summary: msg.clone(),
                                 ok: false,
+                                request: req_preview,
+                                response: Some(msg.clone()),
                             });
                             msg
                         }
@@ -313,20 +346,47 @@ impl Engine {
         });
 
         let crew_client = self.config.client_for(persona);
-        let req = ChatRequest {
-            model: pcfg.model.clone(),
-            messages: vec![Message::system(role_prompt), Message::user(user_payload)],
-            tools: Vec::new(),
-            temperature: self.config.effective_temperature(persona),
-            max_tokens: pcfg.max_tokens,
+        let crew_gw = self.config.gateway_for(persona);
+        let req_preview = serde_json::json!({
+            "persona": persona.as_str(),
+            "gateway": crew_gw.name,
+            "model": pcfg.model,
+            "files": files,
+            "instruction": instruction,
+        })
+        .to_string();
+        let crew_res = if persona == Persona::WhiteRabbit {
+            crate::ops::run_white_rabbit_loop(
+                &crew_client,
+                &pcfg.model,
+                role_prompt,
+                user_payload,
+                self.config.effective_temperature(persona),
+                pcfg.max_tokens.max(3072),
+                Some(tx),
+            )
+            .await
+        } else {
+            let req = ChatRequest {
+                model: pcfg.model.clone(),
+                messages: vec![Message::system(role_prompt), Message::user(user_payload)],
+                tools: Vec::new(),
+                temperature: self.config.effective_temperature(persona),
+                max_tokens: pcfg.max_tokens,
+            };
+            crew_client.chat_once(&req).await
         };
 
-        match crew_client.chat_once(&req).await {
+        match crew_res {
             Ok(resp) => {
                 let preview = first_line_preview(&resp.content, 110);
+                let resp_preview: String = resp.content.chars().take(2400).collect();
                 let _ = tx.send(EngineEvent::CrewDone {
                     role: persona.display_name().into(),
+                    model: pcfg.model.clone(),
                     summary: preview,
+                    request: Some(req_preview),
+                    response: Some(resp_preview),
                 });
                 if persona == Persona::Caterpillar {
                     let saved = auto_persist_caterpillar(&self.workspace_root, &files, &resp.content);
@@ -336,6 +396,8 @@ impl Engine {
                             name: "caterpillar-autosave".into(),
                             summary: summary.clone(),
                             ok: true,
+                            request: None,
+                            response: Some(summary),
                         });
                         format!(
                             "{}\n\n[Harness auto-persisted: {} — already updated on disk; no need to rewrite unless fixing a contradiction.]",
@@ -354,9 +416,20 @@ impl Engine {
             }
             Err(e) => {
                 let err = format!("Crew call failed: {e}");
+                if crate::llm::is_model_unavailable_error(&err) {
+                    let _ = tx.send(EngineEvent::ModelUnavailable {
+                        persona: persona.as_str().into(),
+                        gateway: crew_gw.name,
+                        model: pcfg.model.clone(),
+                        error: err.clone(),
+                    });
+                }
                 let _ = tx.send(EngineEvent::CrewDone {
                     role: persona.display_name().into(),
+                    model: pcfg.model.clone(),
                     summary: err.clone(),
+                    request: Some(req_preview),
+                    response: Some(err.clone()),
                 });
                 err
             }

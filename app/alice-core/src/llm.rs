@@ -90,8 +90,35 @@ pub struct ChatRequest {
 #[derive(Debug, Clone)]
 pub struct ChatResponse {
     pub content: String,
+    pub reasoning: String,
     pub tool_calls: Vec<ToolCall>,
     pub finish_reason: Option<String>,
+}
+
+/// Heuristic check for OpenAI-compatible errors indicating a configured model was deleted or is unavailable.
+pub fn is_model_unavailable_error(msg: &str) -> bool {
+    let l = msg.to_ascii_lowercase();
+    (l.contains("model")
+        && (l.contains("not found")
+            || l.contains("does not exist")
+            || l.contains("unavailable")
+            || l.contains("not loaded")
+            || l.contains("no such")
+            || l.contains("unknown model")
+            || l.contains("invalid model")
+            || l.contains("deleted")))
+        || (l.contains("http 404") && l.contains("chat/completions"))
+}
+
+/// Splits leading `<think>...</think>` blocks emitted inline by some local reasoning servers.
+fn split_inline_think_tags(raw: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("<think>") {
+        if let Some((think, after)) = rest.split_once("</think>") {
+            return (after.trim().to_string(), think.trim().to_string());
+        }
+    }
+    (raw.to_string(), String::new())
 }
 
 #[derive(Debug, Clone)]
@@ -197,6 +224,7 @@ impl LlmClient {
         }
 
         let mut content = String::new();
+        let mut reasoning = String::new();
         let mut finish_reason: Option<String> = None;
         let mut tc_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
 
@@ -220,6 +248,15 @@ impl LlmClient {
             let Some(delta) = choice.get("delta") else {
                 continue;
             };
+            if let Some(rtok) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(Value::as_str)
+            {
+                if !rtok.is_empty() {
+                    reasoning.push_str(rtok);
+                }
+            }
             if let Some(tok) = delta.get("content").and_then(Value::as_str) {
                 if !tok.is_empty() {
                     content.push_str(tok);
@@ -260,8 +297,14 @@ impl LlmClient {
             })
             .collect();
 
+        let (clean_content, inline_think) = split_inline_think_tags(&content);
+        if reasoning.is_empty() && !inline_think.is_empty() {
+            reasoning = inline_think;
+        }
+
         Ok(ChatResponse {
-            content,
+            content: clean_content,
+            reasoning,
             tool_calls,
             finish_reason,
         })
@@ -282,11 +325,21 @@ where
         .and_then(Value::as_str)
         .map(String::from);
     let msg = choice.get("message").context("missing choice.message")?;
-    let content = msg
+    let raw_content = msg
         .get("content")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let mut reasoning = msg
+        .get("reasoning_content")
+        .or_else(|| msg.get("reasoning"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let (content, inline_think) = split_inline_think_tags(&raw_content);
+    if reasoning.is_empty() && !inline_think.is_empty() {
+        reasoning = inline_think;
+    }
     if !content.is_empty() {
         on_token(content.clone());
     }
@@ -296,6 +349,7 @@ where
         .unwrap_or_default();
     Ok(ChatResponse {
         content,
+        reasoning,
         tool_calls,
         finish_reason,
     })

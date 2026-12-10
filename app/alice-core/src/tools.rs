@@ -280,6 +280,292 @@ pub fn exec_run_lint(root: &Path, args: &Value, base_cfg: &LintConfig) -> Result
     Ok(report.format_human())
 }
 
+/// Live web research tool definitions exposed to White Rabbit (Fact Scout).
+pub fn white_rabbit_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "web_search",
+                "description": "Search the live web and Wikipedia for factual real-world information (numbers, history, physics, biology, technical specs). Returns titled results with snippets and URLs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Targeted factual search query" }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "fetch_page",
+                "description": "Fetch and extract readable plain text from a specific HTTP/HTTPS URL returned by web_search to verify details.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "Full http:// or https:// URL to fetch" }
+                    },
+                    "required": ["url"]
+                }
+            }
+        }),
+    ]
+}
+
+fn strip_html_tags(raw: &str) -> String {
+    let script_re = regex::Regex::new(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</(script|style|noscript|svg)>").unwrap();
+    let no_scripts = script_re.replace_all(raw, " ");
+    let tag_re = regex::Regex::new(r"(?is)<[^>]+>").unwrap();
+    let plain = tag_re.replace_all(&no_scripts, " ");
+    let decoded = plain
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ");
+    let ws_re = regex::Regex::new(r"\s+").unwrap();
+    ws_re.replace_all(decoded.trim(), " ").to_string()
+}
+
+pub async fn exec_web_search(args: &Value) -> Result<String> {
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("missing 'query'")?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("alice-studio-white-rabbit/0.1 (fact-scout; +https://gramoflava.xyz)")
+        .build()?;
+
+    let mut sections: Vec<String> = Vec::new();
+    let has_cyrillic = query.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+    let wiki_hosts: &[&str] = if has_cyrillic {
+        &["ru.wikipedia.org", "en.wikipedia.org"]
+    } else {
+        &["en.wikipedia.org"]
+    };
+
+    // 1. Optional Tavily or Brave Search API if user set env vars (TAVILY_API_KEY / BRAVE_API_KEY)
+    if let Ok(tavily_key) = std::env::var("TAVILY_API_KEY") {
+        if !tavily_key.trim().is_empty() {
+            if let Ok(resp) = client
+                .post("https://api.tavily.com/search")
+                .json(&json!({
+                    "api_key": tavily_key.trim(),
+                    "query": query,
+                    "max_results": 5,
+                    "include_answer": true
+                }))
+                .send()
+                .await
+            {
+                if let Ok(val) = resp.json::<Value>().await {
+                    let mut out = String::from("### Web Search (Tavily)\n");
+                    if let Some(ans) = val.get("answer").and_then(Value::as_str) {
+                        if !ans.trim().is_empty() {
+                            out.push_str(&format!("Summary: {ans}\n\n"));
+                        }
+                    }
+                    if let Some(arr) = val.get("results").and_then(Value::as_array) {
+                        for r in arr {
+                            let title = r.get("title").and_then(Value::as_str).unwrap_or("");
+                            let url = r.get("url").and_then(Value::as_str).unwrap_or("");
+                            let content = r.get("content").and_then(Value::as_str).unwrap_or("");
+                            out.push_str(&format!("- **{title}** ({url})\n  {content}\n"));
+                        }
+                    }
+                    sections.push(out);
+                }
+            }
+        }
+    }
+
+    if let Ok(brave_key) = std::env::var("BRAVE_API_KEY") {
+        if !brave_key.trim().is_empty() {
+            if let Ok(resp) = client
+                .get("https://api.search.brave.com/res/v1/web/search")
+                .header("X-Subscription-Token", brave_key.trim())
+                .header("Accept", "application/json")
+                .query(&[("q", query), ("count", "5")])
+                .send()
+                .await
+            {
+                if let Ok(val) = resp.json::<Value>().await {
+                    if let Some(arr) = val
+                        .get("web")
+                        .and_then(|w| w.get("results"))
+                        .and_then(Value::as_array)
+                    {
+                        if !arr.is_empty() {
+                            let mut out = String::from("### Web Search (Brave)\n");
+                            for r in arr {
+                                let title = r.get("title").and_then(Value::as_str).unwrap_or("");
+                                let url = r.get("url").and_then(Value::as_str).unwrap_or("");
+                                let desc = r.get("description").and_then(Value::as_str).unwrap_or("");
+                                out.push_str(&format!("- **{title}** ({url})\n  {desc}\n"));
+                            }
+                            sections.push(out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Official Wikipedia Search + Intro Extracts (reliable, zero bot blocks, rich factual text)
+    for host in wiki_hosts {
+        let api_url = format!("https://{host}/w/api.php");
+        if let Ok(resp) = client
+            .get(&api_url)
+            .query(&[
+                ("action", "query"),
+                ("generator", "search"),
+                ("gsrsearch", query),
+                ("gsrlimit", "4"),
+                ("prop", "extracts"),
+                ("exintro", "1"),
+                ("explaintext", "1"),
+                ("exchars", "900"),
+                ("format", "json"),
+                ("utf8", "1"),
+            ])
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<Value>().await {
+                    if let Some(pages) = val
+                        .get("query")
+                        .and_then(|q| q.get("pages"))
+                        .and_then(Value::as_object)
+                    {
+                        let mut sorted: Vec<&Value> = pages.values().collect();
+                        sorted.sort_by_key(|v| v.get("index").and_then(Value::as_u64).unwrap_or(99));
+                        if !sorted.is_empty() {
+                            let mut out = format!("### Wikipedia ({host})\n");
+                            for page in sorted {
+                                let title = page.get("title").and_then(Value::as_str).unwrap_or("");
+                                let extract = page.get("extract").and_then(Value::as_str).unwrap_or("").trim();
+                                let slug = title.replace(' ', "_");
+                                out.push_str(&format!(
+                                    "- **{title}** (https://{host}/wiki/{slug})\n  {extract}\n\n"
+                                ));
+                            }
+                            sections.push(out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if sections.is_empty() {
+        Ok(format!(
+            "No live results returned for '{query}'. Try shorter keywords (e.g. the main noun/topic) or fetch a specific Wikipedia article URL."
+        ))
+    } else {
+        Ok(sections.join("\n"))
+    }
+}
+
+pub async fn exec_fetch_page(args: &Value) -> Result<String> {
+    let url = args
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("missing 'url'")?;
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        bail!("fetch_page only accepts http:// or https:// URLs");
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("alice-studio-white-rabbit/0.1 (fact-scout; +https://gramoflava.xyz)")
+        .build()?;
+
+    // Clean full plain-text extract for Wikipedia URLs via official MediaWiki API
+    if let Some(idx) = url.find(".wikipedia.org/wiki/") {
+        let host = url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("en.wikipedia.org");
+        let raw_title = &url[idx + ".wikipedia.org/wiki/".len()..];
+        let title = urlencoding_decode(raw_title.split('#').next().unwrap_or(raw_title)).replace('_', " ");
+        let api_url = format!("https://{host}/w/api.php");
+        if let Ok(resp) = client
+            .get(&api_url)
+            .query(&[
+                ("action", "query"),
+                ("titles", title.as_str()),
+                ("prop", "extracts"),
+                ("explaintext", "1"),
+                ("exchars", "6500"),
+                ("redirects", "1"),
+                ("format", "json"),
+                ("utf8", "1"),
+            ])
+            .send()
+            .await
+        {
+            if let Ok(val) = resp.json::<Value>().await {
+                if let Some(pages) = val.get("query").and_then(|q| q.get("pages")).and_then(Value::as_object) {
+                    if let Some(extract) = pages.values().find_map(|p| p.get("extract").and_then(Value::as_str)) {
+                        if !extract.trim().is_empty() {
+                            return Ok(format!("URL: {url}\n\n{}", extract.trim()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("failed fetching {url}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        bail!("GET {url} returned HTTP {status}");
+    }
+    let html = resp.text().await?;
+    let plain = strip_html_tags(&html);
+    let truncated: String = plain.chars().take(6000).collect();
+    Ok(format!("URL: {url}\n\n{truncated}"))
+}
+
+fn urlencoding_decode(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

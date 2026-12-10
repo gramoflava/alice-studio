@@ -7,3 +7,4 @@ app/target/
 custom/
 /alice-studio
 /alice-studio.exe
+.alice-space.json

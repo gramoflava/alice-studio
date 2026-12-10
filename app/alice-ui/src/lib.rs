@@ -1,6 +1,7 @@
 use alice_core::{
-    custom, epub, lint, ops, Config, CustomLayer, Engine, EngineEvent, GatewayConfig, LlmClient,
-    Persona, PersonaConfig, PersonasConfig, Session,
+    custom, default_canvas_orientation, default_seven_styles, epub, is_model_unavailable_error,
+    lint, ops, BeatBlock, ChapterTake, Config, CustomLayer, Engine, EngineEvent, GatewayConfig,
+    LlmClient, Persona, PersonaConfig, PersonasConfig, Session, SevenStylePreset, StudioSpace,
 };
 use anyhow::Result;
 use axum::{
@@ -113,6 +114,11 @@ struct FileSaveInput {
     content: String,
     #[serde(default)]
     lint: bool,
+}
+
+#[derive(Deserialize)]
+struct LintTextInput {
+    content: String,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +249,10 @@ struct SaveConfigInput {
     gateways: Vec<GatewayInput>,
     #[serde(default = "default_true")]
     show_samples: bool,
+    #[serde(default = "default_canvas_orientation")]
+    canvas_orientation: String,
+    #[serde(default)]
+    seven_styles: Vec<SevenStylePreset>,
     alice: PersonaInput,
     writer: PersonaInput,
     cheshire: PersonaInput,
@@ -281,6 +291,8 @@ struct ConfigView {
     personas: Vec<PersonaView>,
     context_window: usize,
     show_samples: bool,
+    canvas_orientation: String,
+    seven_styles: Vec<SevenStylePreset>,
     alice_model: String,
     writer_model: String,
     custom_exists: bool,
@@ -289,7 +301,7 @@ struct ConfigView {
     est_tokens: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 struct SsePayload {
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,15 +309,108 @@ struct SsePayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    gateway: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ok: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     est_tokens: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct SaveSpaceInput {
+    book: String,
+    space: StudioSpace,
+}
+
+#[derive(Deserialize)]
+struct ChapterTakeInput {
+    book: String,
+    chapter_id: String,
+    chapter_title: String,
+    brief_or_source: String,
+    #[serde(default)]
+    optional_facts: Vec<String>,
+    #[serde(default)]
+    voice_rel_path: Option<String>,
+    #[serde(default)]
+    gateway: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChapterPromoteInput {
+    book: String,
+    chapter_id: String,
+    take_id: String,
+}
+
+#[derive(Deserialize)]
+struct ChapterReworkInput {
+    book: String,
+    paragraph: String,
+    selected_text: String,
+    instruction: String,
+    #[serde(default)]
+    optional_facts: Vec<String>,
+    #[serde(default)]
+    gateway: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PredraftIterateInput {
+    book: String,
+    chapter_title: String,
+    beats: Vec<BeatBlock>,
+}
+
+#[derive(Deserialize)]
+struct SevenPromptInput {
+    book: String,
+    passage: String,
+    #[serde(default)]
+    style_id: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PersonaPromptSaveInput {
+    persona: String,
+    custom_override: String,
+}
+
+#[derive(Deserialize)]
+struct PersonaTestInput {
+    persona: String,
+    #[serde(default)]
+    gateway: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    custom_override: Option<String>,
+    sample_prompt: String,
+}
+
+#[derive(Deserialize)]
+struct ModelRecoverInput {
+    persona: String,
+    gateway: String,
+    model: String,
+    #[serde(default)]
+    set_as_default: bool,
 }
 
 pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<()> {
@@ -337,6 +442,7 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/book", get(api_book_detail))
         .route("/api/file", get(api_read_file))
         .route("/api/file/save", post(api_save_file))
+        .route("/api/lint", post(api_lint_content))
         .route("/api/asset", get(api_serve_asset))
         .route("/api/images/upload", post(api_upload_image))
         .route("/api/compile", get(api_compile_book))
@@ -358,6 +464,18 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/session/new", post(api_new_session))
         .route("/api/compact", post(api_compact))
         .route("/api/chat", post(api_chat_stream))
+        .route("/api/space", get(api_get_space))
+        .route("/api/space/save", post(api_save_space))
+        .route("/api/book/reconstruct", post(api_reconstruct_book))
+        .route("/api/chapter/take", post(api_chapter_take))
+        .route("/api/chapter/promote", post(api_chapter_promote))
+        .route("/api/chapter/rework", post(api_chapter_rework))
+        .route("/api/chapter/predraft/iterate", post(api_predraft_iterate))
+        .route("/api/seven/prompt", post(api_seven_prompt))
+        .route("/api/personas/prompts", get(api_get_persona_prompts))
+        .route("/api/personas/prompt", post(api_save_persona_prompt))
+        .route("/api/personas/test", post(api_test_persona))
+        .route("/api/config/recover", post(api_recover_model))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state);
 
@@ -658,6 +776,8 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
                 personas,
                 context_window: cfg.effective_context_window(Persona::Alice),
                 show_samples: cfg.show_samples,
+                canvas_orientation: cfg.canvas_orientation.clone(),
+                seven_styles: cfg.seven_styles.clone(),
                 alice_model: cfg.persona(Persona::Alice).model.clone(),
                 writer_model: cfg.persona(Persona::Writer).model.clone(),
                 custom_exists: custom.exists,
@@ -690,6 +810,8 @@ async fn api_get_config(State(state): State<Arc<AppState>>) -> Json<ConfigView> 
                 personas,
                 context_window: 64_000,
                 show_samples: true,
+                canvas_orientation: default_canvas_orientation(),
+                seven_styles: default_seven_styles(),
                 alice_model: String::new(),
                 writer_model: String::new(),
                 custom_exists: custom.exists,
@@ -783,6 +905,16 @@ async fn api_save_config(
     let white_rabbit = to_pcfg(Persona::WhiteRabbit, input.white_rabbit, &fallback);
     let seven = to_pcfg(Persona::Seven, input.seven, &fallback);
 
+    let seven_styles = if input.seven_styles.is_empty() {
+        existing
+            .as_ref()
+            .map(|c| c.seven_styles.clone())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_seven_styles)
+    } else {
+        input.seven_styles
+    };
+
     let cfg = Config {
         endpoint: String::new(),
         api_key: String::new(),
@@ -790,6 +922,8 @@ async fn api_save_config(
         context_window: existing.as_ref().map(|c| c.context_window).unwrap_or(64_000),
         compact_ratio: 0.65,
         show_samples: input.show_samples,
+        canvas_orientation: input.canvas_orientation,
+        seven_styles,
         personas: PersonasConfig {
             alice,
             writer: Some(writer),
@@ -1039,13 +1173,8 @@ async fn api_chat_stream(
         let Some(eng) = guard.as_mut() else {
             let _ = sse_tx.send(SsePayload {
                 kind: "error".into(),
-                agent: None,
-                model: None,
-                text: Some("No endpoint configured yet. Open Settings (⚙) to pick your endpoint and models.".into()),
-                name: None,
-                summary: None,
-                ok: None,
-                est_tokens: None,
+                text: Some("No endpoint configured yet. Open Settings to pick your endpoint and models.".into()),
+                ..Default::default()
             });
             return;
         };
@@ -1059,41 +1188,33 @@ async fn api_chat_stream(
                         kind: "agent_start".into(),
                         agent: Some(agent),
                         model: Some(model),
-                        text: None,
-                        name: None,
-                        summary: None,
-                        ok: None,
-                        est_tokens: None,
+                        ..Default::default()
                     },
                     EngineEvent::Token(t) => SsePayload {
                         kind: "token".into(),
-                        agent: None,
-                        model: None,
                         text: Some(t),
-                        name: None,
-                        summary: None,
-                        ok: None,
-                        est_tokens: None,
+                        ..Default::default()
                     },
                     EngineEvent::ToolStart { name, summary } => SsePayload {
                         kind: "tool_start".into(),
-                        agent: None,
-                        model: None,
-                        text: None,
                         name: Some(name),
                         summary: Some(summary),
-                        ok: None,
-                        est_tokens: None,
+                        ..Default::default()
                     },
-                    EngineEvent::ToolDone { name, summary, ok } => SsePayload {
+                    EngineEvent::ToolDone {
+                        name,
+                        summary,
+                        ok,
+                        request,
+                        response,
+                    } => SsePayload {
                         kind: "tool_done".into(),
-                        agent: None,
-                        model: None,
-                        text: None,
                         name: Some(name),
                         summary: Some(summary),
+                        request,
+                        response,
                         ok: Some(ok),
-                        est_tokens: None,
+                        ..Default::default()
                     },
                     EngineEvent::CrewStart {
                         role,
@@ -1103,21 +1224,37 @@ async fn api_chat_stream(
                         kind: "crew_start".into(),
                         agent: Some(role),
                         model: Some(model),
-                        text: None,
-                        name: None,
                         summary: Some(detail),
-                        ok: None,
-                        est_tokens: None,
+                        ..Default::default()
                     },
-                    EngineEvent::CrewDone { role, summary } => SsePayload {
+                    EngineEvent::CrewDone {
+                        role,
+                        model,
+                        summary,
+                        request,
+                        response,
+                    } => SsePayload {
                         kind: "crew_done".into(),
                         agent: Some(role),
-                        model: None,
-                        text: None,
-                        name: None,
+                        model: Some(model),
                         summary: Some(summary),
+                        request,
+                        response,
                         ok: Some(true),
-                        est_tokens: None,
+                        ..Default::default()
+                    },
+                    EngineEvent::ModelUnavailable {
+                        persona,
+                        gateway,
+                        model,
+                        error,
+                    } => SsePayload {
+                        kind: "model_unavailable".into(),
+                        agent: Some(persona),
+                        gateway: Some(gateway),
+                        model: Some(model),
+                        text: Some(error),
+                        ..Default::default()
                     },
                     EngineEvent::Compacted {
                         before_messages,
@@ -1125,33 +1262,21 @@ async fn api_chat_stream(
                         est_tokens,
                     } => SsePayload {
                         kind: "compacted".into(),
-                        agent: None,
-                        model: None,
-                        text: None,
-                        name: None,
                         summary: Some(format!("{before_messages} → {after_messages} messages")),
                         ok: Some(true),
                         est_tokens: Some(est_tokens),
+                        ..Default::default()
                     },
                     EngineEvent::Warning(w) => SsePayload {
                         kind: "warning".into(),
-                        agent: None,
-                        model: None,
                         text: Some(w),
-                        name: None,
-                        summary: None,
-                        ok: None,
-                        est_tokens: None,
+                        ..Default::default()
                     },
                     EngineEvent::TurnComplete { est_tokens } => SsePayload {
                         kind: "done".into(),
-                        agent: None,
-                        model: None,
-                        text: None,
-                        name: None,
-                        summary: None,
                         ok: Some(true),
                         est_tokens: Some(est_tokens),
+                        ..Default::default()
                     },
                 };
                 let _ = forward_tx.send(payload);
@@ -1161,13 +1286,8 @@ async fn api_chat_stream(
         if let Err(e) = eng.send_user_message(&prompt, ev_tx).await {
             let _ = sse_tx.send(SsePayload {
                 kind: "error".into(),
-                agent: None,
-                model: None,
                 text: Some(e.to_string()),
-                name: None,
-                summary: None,
-                ok: None,
-                est_tokens: None,
+                ..Default::default()
             });
         }
         let _ = forwarder.await;
@@ -1452,6 +1572,16 @@ async fn api_save_file(
     }))
 }
 
+async fn api_lint_content(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<LintTextInput>,
+) -> Json<lint::LintReport> {
+    let cfg = CustomLayer::load(&state.workspace)
+        .map(|c| c.toml.lint)
+        .unwrap_or_default();
+    Json(lint::check_str_with_config(&input.content, &cfg))
+}
+
 async fn api_upload_image(
     State(state): State<Arc<AppState>>,
     Json(input): Json<ImageUploadInput>,
@@ -1518,6 +1648,22 @@ async fn api_serve_asset(
     ([(header::CONTENT_TYPE, mime)], bytes).into_response()
 }
 
+fn llm_error_response(persona: Persona, gateway: &str, model: &str, err: anyhow::Error) -> (StatusCode, String) {
+    let msg = err.to_string();
+    if is_model_unavailable_error(&msg) {
+        let payload = serde_json::json!({
+            "kind": "model_unavailable",
+            "persona": persona.as_str(),
+            "gateway": gateway,
+            "model": model,
+            "error": msg,
+        });
+        (StatusCode::UNPROCESSABLE_ENTITY, payload.to_string())
+    } else {
+        (StatusCode::BAD_GATEWAY, msg)
+    }
+}
+
 async fn api_voice_sample(
     State(state): State<Arc<AppState>>,
     Json(input): Json<VoiceSampleInput>,
@@ -1525,15 +1671,434 @@ async fn api_voice_sample(
     let cfg = Config::load()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
-    let sample = ops::generate_voice_sample(
+    let pcfg = cfg.persona(Persona::Writer);
+    let gw = cfg.gateway_for(Persona::Writer);
+    let res = ops::generate_voice_sample_detailed(
         &state.workspace,
         &cfg,
         &input.voice_rules,
         &input.sample_prompt,
     )
     .await
-    .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(serde_json::json!({ "sample": sample })))
+    .map_err(|e| llm_error_response(Persona::Writer, &gw.name, &pcfg.model, e))?;
+    let warning = if res.content.trim().is_empty() {
+        Some(format!(
+            "Model '{}' produced reasoning tokens but empty prose (finish_reason: {:?}). Try increasing Writer max_tokens or switching models.",
+            res.model, res.finish_reason
+        ))
+    } else {
+        None
+    };
+    Ok(Json(serde_json::json!({
+        "sample": res.content,
+        "reasoning": res.reasoning,
+        "model": res.model,
+        "gateway": res.gateway,
+        "warning": warning
+    })))
+}
+
+async fn api_get_space(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<BookQuery>,
+) -> Result<Json<StudioSpace>, (StatusCode, String)> {
+    let space = StudioSpace::load_or_init(&state.workspace, &q.name)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(space))
+}
+
+async fn api_save_space(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<SaveSpaceInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    input
+        .space
+        .save(&state.workspace, &input.book)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ReconstructBookInput {
+    name: String,
+    #[serde(default)]
+    preview: bool,
+}
+
+async fn api_reconstruct_book(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ReconstructBookInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let pcfg = cfg.persona(Persona::Alice);
+    let gw = cfg.gateway_for(Persona::Alice);
+    let (proposal, gen) = ops::propose_bible_reconstruction(&state.workspace, &cfg, &input.name)
+        .await
+        .map_err(|e| llm_error_response(Persona::Alice, &gw.name, &pcfg.model, e))?;
+
+    if input.preview {
+        return Ok(Json(serde_json::json!({
+            "proposal": proposal,
+            "model": gen.model,
+            "gateway": gen.gateway
+        })));
+    }
+
+    let space = ops::apply_bible_reconstruction(&state.workspace, &input.name, &proposal)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "space": space,
+        "proposal": proposal,
+        "model": gen.model,
+        "gateway": gen.gateway
+    })))
+}
+
+async fn api_chapter_take(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ChapterTakeInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let pcfg = cfg.persona(Persona::Writer);
+    let gw_name = input
+        .gateway
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.gateway);
+    let model_name = input
+        .model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.model);
+
+    let res = ops::generate_chapter_take(
+        &state.workspace,
+        &cfg,
+        &input.book,
+        &input.chapter_title,
+        &input.brief_or_source,
+        &input.optional_facts,
+        input.voice_rel_path.as_deref(),
+        Some(gw_name),
+        Some(model_name),
+    )
+    .await
+    .map_err(|e| llm_error_response(Persona::Writer, gw_name, model_name, e))?;
+
+    let words = res.content.split_whitespace().count();
+    let voice_label = input
+        .voice_rel_path
+        .as_deref()
+        .and_then(|p| Path::new(p).file_stem().and_then(|s| s.to_str()))
+        .unwrap_or("book-default")
+        .to_string();
+    let take = ChapterTake {
+        id: format!("tk-{}", chrono::Utc::now().timestamp_millis()),
+        model: res.model.clone(),
+        gateway: res.gateway.clone(),
+        voice: voice_label,
+        temperature: cfg.effective_temperature(Persona::Writer),
+        words,
+        created_at: chrono::Local::now().format("%H:%M").to_string(),
+        is_canon: false,
+        thinking: res.reasoning.clone(),
+        prose: res.content.clone(),
+    };
+
+    if let Ok(mut space) = StudioSpace::load_or_init(&state.workspace, &input.book) {
+        if let Some(node) = space.nodes.iter_mut().find(|n| n.id == input.chapter_id) {
+            node.takes.push(take.clone());
+            let _ = space.save(&state.workspace, &input.book);
+        }
+    }
+
+    Ok(Json(serde_json::json!({ "take": take })))
+}
+
+async fn api_chapter_promote(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ChapterPromoteInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut space = StudioSpace::load_or_init(&state.workspace, &input.book)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let Some(node) = space.nodes.iter_mut().find(|n| n.id == input.chapter_id) else {
+        return Err((StatusCode::NOT_FOUND, "Chapter node not found".into()));
+    };
+    let Some(prose) = node
+        .takes
+        .iter()
+        .find(|t| t.id == input.take_id)
+        .map(|t| t.prose.clone())
+    else {
+        return Err((StatusCode::NOT_FOUND, "Take not found".into()));
+    };
+    for t in &mut node.takes {
+        t.is_canon = t.id == input.take_id;
+    }
+
+    // Write promoted prose directly to the real chapter Markdown file on disk!
+    let rel_path = match &node.rel_path {
+        Some(rp) => rp.clone(),
+        None => {
+            let clean_title = node.title.replace(['/', '\\'], "-");
+            let rp = format!("Books/{}/{:02} - {}.md", input.book, node.number, clean_title);
+            node.rel_path = Some(rp.clone());
+            rp
+        }
+    };
+    let dest = alice_core::tools::resolve_safe_path(&state.workspace, &rel_path)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    fs::write(&dest, &prose).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    space
+        .save(&state.workspace, &input.book)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(serde_json::json!({ "ok": true, "rel_path": rel_path })))
+}
+
+async fn api_chapter_rework(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ChapterReworkInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let pcfg = cfg.persona(Persona::Writer);
+    let gw_name = input
+        .gateway
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.gateway);
+    let model_name = input
+        .model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.model);
+
+    let res = ops::rework_passage(
+        &state.workspace,
+        &cfg,
+        &input.book,
+        &input.paragraph,
+        &input.selected_text,
+        &input.instruction,
+        &input.optional_facts,
+        Some(gw_name),
+        Some(model_name),
+    )
+    .await
+    .map_err(|e| llm_error_response(Persona::Writer, gw_name, model_name, e))?;
+
+    Ok(Json(serde_json::json!({
+        "proposed_text": res.content.trim(),
+        "reasoning": res.reasoning,
+        "model": res.model,
+        "gateway": res.gateway
+    })))
+}
+
+async fn api_predraft_iterate(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<PredraftIterateInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let pcfg = cfg.persona(Persona::Alice);
+    let gw = cfg.gateway_for(Persona::Alice);
+    let beats_json = serde_json::to_string_pretty(&input.beats).unwrap_or_else(|_| "[]".into());
+    let res = ops::iterate_predraft_beats(
+        &state.workspace,
+        &cfg,
+        &input.book,
+        &input.chapter_title,
+        &beats_json,
+    )
+    .await
+    .map_err(|e| llm_error_response(Persona::Alice, &gw.name, &pcfg.model, e))?;
+
+    // Extract JSON array cleanly even if wrapped in code fences
+    let raw = res.content.trim();
+    let json_slice = raw
+        .find('[')
+        .and_then(|start| raw.rfind(']').map(|end| &raw[start..=end]))
+        .unwrap_or(raw);
+    let updated: Vec<BeatBlock> = serde_json::from_str(json_slice).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Alice did not return valid beat JSON ({e}): {raw}"),
+        )
+    })?;
+    Ok(Json(serde_json::json!({
+        "beats": updated,
+        "reasoning": res.reasoning,
+        "model": res.model
+    })))
+}
+
+async fn api_seven_prompt(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<SevenPromptInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let pcfg = cfg.persona(Persona::Seven);
+    let gw = cfg.gateway_for(Persona::Seven);
+    let style = input
+        .style_id
+        .as_deref()
+        .and_then(|id| cfg.find_seven_style(id));
+    let prompt_out = ops::generate_image_prompt_with_style(
+        &state.workspace,
+        &cfg,
+        Some(&input.book),
+        &input.passage,
+        input.note.as_deref(),
+        style.map(|s| s.preprompt.as_str()),
+    )
+    .await
+    .map_err(|e| llm_error_response(Persona::Seven, &gw.name, &pcfg.model, e))?;
+
+    Ok(Json(serde_json::json!({
+        "result": prompt_out,
+        "style_name": style.map(|s| s.name.clone()).unwrap_or_else(|| "Default".into()),
+        "swatch": style.map(|s| s.swatch.clone()).unwrap_or_default()
+    })))
+}
+
+async fn api_get_persona_prompts(
+    State(state): State<Arc<AppState>>,
+) -> Json<Vec<serde_json::Value>> {
+    let items: Vec<serde_json::Value> = Persona::ALL
+        .iter()
+        .map(|&p| {
+            let base_path = if p == Persona::Alice {
+                state.workspace.join("AGENTS.md")
+            } else {
+                state
+                    .workspace
+                    .join("studio")
+                    .join("crew")
+                    .join(format!("{}.md", p.as_str()))
+            };
+            let custom_path = state
+                .workspace
+                .join("custom")
+                .join("crew")
+                .join(format!("{}.md", p.as_str()));
+            serde_json::json!({
+                "id": p.as_str(),
+                "name": p.display_name(),
+                "role": p.role_label(),
+                "base_prompt": fs::read_to_string(&base_path).unwrap_or_default(),
+                "custom_override": fs::read_to_string(&custom_path).unwrap_or_default()
+            })
+        })
+        .collect();
+    Json(items)
+}
+
+async fn api_save_persona_prompt(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<PersonaPromptSaveInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let Some(p) = Persona::from_role(&input.persona) else {
+        return Err((StatusCode::BAD_REQUEST, "Unknown persona".into()));
+    };
+    let dir = state.workspace.join("custom").join("crew");
+    fs::create_dir_all(&dir).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let path = dir.join(format!("{}.md", p.as_str()));
+    fs::write(&path, &input.custom_override)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    // Refresh engine custom layer if active
+    let mut guard = state.engine.lock().await;
+    if let Some(eng) = guard.as_mut() {
+        if let Ok(fresh) = CustomLayer::load(&state.workspace) {
+            eng.custom = fresh;
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "path": format!("custom/crew/{}.md", p.as_str()) })))
+}
+
+async fn api_test_persona(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<PersonaTestInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+    let Some(persona) = Persona::from_role(&input.persona) else {
+        return Err((StatusCode::BAD_REQUEST, "Unknown persona".into()));
+    };
+    let pcfg = cfg.persona(persona);
+    let gw_name = input
+        .gateway
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.gateway);
+    let model_name = input
+        .model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&pcfg.model);
+
+    let res = ops::test_persona(
+        &state.workspace,
+        &cfg,
+        persona,
+        Some(gw_name),
+        Some(model_name),
+        input.custom_override.as_deref(),
+        &input.sample_prompt,
+    )
+    .await
+    .map_err(|e| llm_error_response(persona, gw_name, model_name, e))?;
+
+    Ok(Json(serde_json::json!({
+        "output": res.content,
+        "reasoning": res.reasoning,
+        "model": res.model,
+        "gateway": res.gateway,
+        "finish_reason": res.finish_reason
+    })))
+}
+
+async fn api_recover_model(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ModelRecoverInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let Some(persona) = Persona::from_role(&input.persona) else {
+        return Err((StatusCode::BAD_REQUEST, "Unknown persona".into()));
+    };
+    let mut cfg = Config::load()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Configure an endpoint first.".into()))?;
+
+    cfg.set_persona_model(persona, input.gateway.clone(), input.model.clone());
+    if input.set_as_default {
+        cfg.save()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+
+    // Update live engine config immediately so retries succeed on the next turn
+    let mut guard = state.engine.lock().await;
+    if let Some(eng) = guard.as_mut() {
+        let session = eng.session.clone();
+        if let Ok(rebuilt) = Engine::new(state.workspace.clone(), cfg, session) {
+            *eng = rebuilt;
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "saved": input.set_as_default })))
 }
 
 async fn api_voice_extract(

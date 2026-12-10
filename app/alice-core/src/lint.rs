@@ -108,7 +108,19 @@ pub fn check_chapter(path: &Path, min_words: Option<usize>) -> Result<LintReport
 pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintReport> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("failed to read chapter {}", path.display()))?;
-    let (title, body) = split_title_and_body(&text);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    Ok(check_str_named_with_config(&file_name, &text, cfg))
+}
+
+pub fn check_str_with_config(text: &str, cfg: &LintConfig) -> LintReport {
+    check_str_named_with_config("draft.md", text, cfg)
+}
+
+pub fn check_str_named_with_config(file_name: &str, text: &str, cfg: &LintConfig) -> LintReport {
+    let (title, body) = split_title_and_body(text);
     let words = body.split_whitespace().count();
 
     let mut fails = Vec::new();
@@ -127,7 +139,8 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
 
     let meta_re = Regex::new(
         r"(?im)^\s*(Beat \d+:|Comment:|Status:\s*[^\w]|Chapter \d+:|TODO\b|FIXME\b|\bXXX\b|<\w*ARTIFACT|\[[^\]]*ARTIFACT|\[[^\]]+\]\(https?://)",
-    )?;
+    )
+    .unwrap();
     if let Some(m) = meta_re.find(&body) {
         fails.push(format!("prose meta leakage near: {:?}", m.as_str().trim()));
     }
@@ -136,7 +149,7 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
         fails.push(format!("chapter title {:?} echoed verbatim inside prose", title));
     }
 
-    let para_re = Regex::new(r"\n\s*\n")?;
+    let para_re = Regex::new(r"\n\s*\n").unwrap();
     let paras: Vec<&str> = para_re
         .split(&body)
         .map(str::trim)
@@ -193,7 +206,7 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
         ));
     }
 
-    let watch_re = Regex::new(r"(?i)\b(watch\w*|look\w*|glance\w*|gaze\w*|stare\w*|sees?|saw)\b")?;
+    let watch_re = Regex::new(r"(?i)\b(watch\w*|look\w*|glance\w*|gaze\w*|stare\w*|sees?|saw)\b").unwrap();
     let watch_count = watch_re.find_iter(&body).count();
     let watch_per_k = (watch_count as f64) * 1000.0 / (words.max(1) as f64);
     if watch_per_k > cfg.max_watch_per_1k {
@@ -203,7 +216,7 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
         ));
     }
 
-    let still_re = Regex::new(r"(?i)\bstill\b")?;
+    let still_re = Regex::new(r"(?i)\bstill\b").unwrap();
     let still_count = still_re.find_iter(&body).count();
     if still_count >= cfg.max_still_count {
         warnings.push(format!("'still' used {still_count}x (hedges piling up)"));
@@ -223,7 +236,7 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
         stop.insert(extra.trim().to_ascii_lowercase());
     }
 
-    let word_re = Regex::new(r"[a-z]{5,}")?;
+    let word_re = Regex::new(r"[a-z]{5,}").unwrap();
     let lower = body.to_ascii_lowercase();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for m in word_re.find_iter(&lower) {
@@ -297,13 +310,9 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
     }
 
     let ok = fails.is_empty();
-    let file_name = path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
 
-    Ok(LintReport {
-        file: file_name,
+    LintReport {
+        file: file_name.to_string(),
         title,
         words,
         paragraphs: paras.len(),
@@ -311,7 +320,7 @@ pub fn check_chapter_with_config(path: &Path, cfg: &LintConfig) -> Result<LintRe
         ok,
         fails,
         warnings,
-    })
+    }
 }
 
 pub fn compile_book(book_dir: &Path) -> Result<(String, usize, usize)> {
