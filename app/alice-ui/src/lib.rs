@@ -157,6 +157,13 @@ struct ResumeSessionInput {
     id: String,
 }
 
+#[derive(Deserialize)]
+struct ExportSessionQuery {
+    id: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+}
+
 #[derive(Serialize)]
 struct UiChatItem {
     role: String, // "user" | "alice" | "tool" | "crew"
@@ -462,6 +469,8 @@ pub async fn serve(workspace: PathBuf, port: u16, open_browser: bool) -> Result<
         .route("/api/session", get(api_get_session))
         .route("/api/session/resume", post(api_resume_session))
         .route("/api/session/new", post(api_new_session))
+        .route("/api/session/delete", post(api_delete_session))
+        .route("/api/session/export", get(api_export_session))
         .route("/api/compact", post(api_compact))
         .route("/api/chat", post(api_chat_stream))
         .route("/api/space", get(api_get_space))
@@ -1070,6 +1079,120 @@ async fn api_new_session(
         eng.session = session;
     }
     Ok(Json(serde_json::json!({ "session_id": id })))
+}
+
+async fn api_delete_session(
+    State(state): State<Arc<AppState>>,
+    Json(input): Json<ResumeSessionInput>,
+) -> Result<Json<SessionView>, (StatusCode, String)> {
+    Session::delete(&input.id).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let mut guard = state.engine.lock().await;
+    let Some(eng) = guard.as_mut() else {
+        return Ok(Json(SessionView {
+            id: String::new(),
+            est_tokens: 0,
+            items: Vec::new(),
+        }));
+    };
+    if eng.session.id == input.id {
+        let replacement = Session::list_all()
+            .ok()
+            .and_then(|mut list| list.drain(..).next())
+            .and_then(|meta| Session::load(&meta.id).ok())
+            .unwrap_or_else(|| {
+                Session::create("Studio UI session").expect("failed to create fresh session")
+            });
+        eng.session = replacement;
+    }
+    Ok(Json(build_session_view(eng)))
+}
+
+async fn api_export_session(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<ExportSessionQuery>,
+) -> Response {
+    let format = q.format.as_deref().unwrap_or("md").to_ascii_lowercase();
+    let target_id = q.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    let session = match target_id {
+        Some(id) => match Session::load(id) {
+            Ok(s) => s,
+            Err(_) => {
+                let guard = state.engine.lock().await;
+                match guard.as_ref() {
+                    Some(eng) if eng.session.id == id => eng.session.clone(),
+                    _ => return (StatusCode::NOT_FOUND, format!("Session not found: {id}")).into_response(),
+                }
+            }
+        },
+        None => {
+            let guard = state.engine.lock().await;
+            match guard.as_ref() {
+                Some(eng) => eng.session.clone(),
+                None => return (StatusCode::BAD_REQUEST, "No active session").into_response(),
+            }
+        }
+    };
+
+    if format == "jsonl" {
+        let body = Session::raw_jsonl(&session.id).unwrap_or_else(|_| {
+            session
+                .messages
+                .iter()
+                .filter_map(|m| serde_json::to_string(m).ok())
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let disp = format!("attachment; filename=\"alice-session-{}.jsonl\"", session.id);
+        return (
+            [
+                (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8".to_string()),
+                (header::CONTENT_DISPOSITION, disp),
+            ],
+            body,
+        )
+            .into_response();
+    }
+
+    let mut md = format!(
+        "# Alice Studio Session — {}\n\n- **Created:** {}\n- **Messages:** {}\n\n---\n\n",
+        session.id,
+        session.created_at.format("%Y-%m-%d %H:%M UTC"),
+        session.messages.len()
+    );
+    for m in &session.messages {
+        match m.role.as_str() {
+            "user" => {
+                if let Some(c) = &m.content {
+                    if c.starts_with("[Earlier session summary]") {
+                        md.push_str(&format!("> *{}*\n\n", c.trim()));
+                    } else {
+                        let clean = strip_ui_prompt_headers(c);
+                        if !clean.is_empty() {
+                            md.push_str(&format!("## You\n\n{}\n\n", clean));
+                        }
+                    }
+                }
+            }
+            "assistant" => {
+                if let Some(c) = &m.content {
+                    if !c.trim().is_empty() {
+                        md.push_str(&format!("## Alice\n\n{}\n\n", c.trim()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let disp = format!("attachment; filename=\"alice-session-{}.md\"", session.id);
+    (
+        [
+            (header::CONTENT_TYPE, "text/markdown; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, disp),
+        ],
+        md,
+    )
+        .into_response()
 }
 
 async fn api_compact(

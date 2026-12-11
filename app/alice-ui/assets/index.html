@@ -180,13 +180,24 @@
       <div style="display:flex;gap:4px;">
         <button class="btn btn--sm btn--quiet" id="compactBtn" title="Compact earlier chat turns">Compact</button>
         <button class="btn btn--sm btn--quiet" id="newSessionBtn" title="Start fresh chat session">New</button>
-        <button class="btn btn--sm btn--quiet" id="closeAliceBtn">_</button>
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:8px;">
-      <select id="sessionSelect" class="compact-sel mono" aria-label="Chat session" style="flex:1;"></select>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <select id="sessionSelect" class="compact-sel mono" aria-label="Chat session" style="flex:1;min-width:0;"></select>
+      <div class="export-wrap" id="sessExportWrap">
+        <button class="btn btn--sm btn--quiet" id="exportSessionBtn" title="Export session (.md / .jsonl)" style="padding:4px 6px;">
+          <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
+        </button>
+        <div class="export-menu" id="sessExportMenu" style="left:auto;right:0;">
+          <button type="button" id="exportSessMdBtn"><span>Export Markdown</span><span class="mono" style="font-size:10px;opacity:.6;">.md</span></button>
+          <button type="button" id="exportSessJsonlBtn"><span>Export Raw Log</span><span class="mono" style="font-size:10px;opacity:.6;">.jsonl</span></button>
+        </div>
+      </div>
+      <button class="btn btn--sm btn--quiet" id="deleteSessionBtn" title="Delete selected session" style="padding:4px 6px;">
+        <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+      </button>
       <span class="mono" id="ctxText" style="font-size:10px;color:var(--text-3);white-space:nowrap;">~0 / 64k</span>
-      <div class="ctx-track" style="max-width:68px;"><div class="ctx-fill" id="ctxFill"></div></div>
+      <div class="ctx-track" style="max-width:52px;"><div class="ctx-fill" id="ctxFill"></div></div>
     </div>
   </div>
   <div class="af-feed" id="chatFeed"></div>
@@ -2331,7 +2342,12 @@ function renderTracePop() {
 
 // ── Floating Alice Chat & Sessions ───────────────────────────────────────────
 function renderAliceOpen() {
-  $('aliceFab').style.display = state.aliceOpen ? 'none' : 'inline-flex';
+  const fab = $('aliceFab');
+  fab.classList.toggle('is-open', state.aliceOpen);
+  fab.setAttribute('aria-label', state.aliceOpen ? 'Close Alice chat' : 'Open Alice chat');
+  fab.innerHTML = state.aliceOpen
+    ? `<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg><span>Close</span>`
+    : '✦ Alice';
   $('aliceFloat').classList.toggle('is-open', state.aliceOpen);
 }
 
@@ -3212,7 +3228,10 @@ $('addBranchBtn').onclick = () => {
 };
 
 $('exportMenuBtn').onclick = (e) => { e.stopPropagation(); $('exportMenu').classList.toggle('is-open'); };
-document.addEventListener('click', (e) => { if (!$('exportWrap')?.contains(e.target)) $('exportMenu')?.classList.remove('is-open'); });
+document.addEventListener('click', (e) => {
+  if (!$('exportWrap')?.contains(e.target)) $('exportMenu')?.classList.remove('is-open');
+  if (!$('sessExportWrap')?.contains(e.target)) $('sessExportMenu')?.classList.remove('is-open');
+});
 $('copyBookBtn').onclick = async () => {
   $('exportMenu').classList.remove('is-open');
   if (!state.activeBook) return;
@@ -3269,8 +3288,11 @@ $('exitFocusBtn').onclick = closeFocus;
 document.querySelectorAll('#focusModeTabs .lens-btn').forEach(b => b.onclick = () => { state.focusTab = b.dataset.ftab; state.editingMetaOrProse = false; state.editBuffer = null; renderFocusStage(); });
 $('focusTryModelBtn').onclick = () => { state.tryBarOpen = !state.tryBarOpen; renderFocusStage(); };
 
-$('aliceFab').onclick = () => { state.aliceOpen = true; renderAliceOpen(); $('chatInput').focus(); };
-$('closeAliceBtn').onclick = () => { state.aliceOpen = false; renderAliceOpen(); };
+$('aliceFab').onclick = () => {
+  state.aliceOpen = !state.aliceOpen;
+  renderAliceOpen();
+  if (state.aliceOpen) $('chatInput').focus();
+};
 $('sendChatBtn').onclick = () => { const v = $('chatInput').value; $('chatInput').value = ''; sendChat(v); };
 $('chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('sendChatBtn').click(); } });
 $('quickStatusChip').onclick = () => sendChat('Where does this book stand right now? Summarize State.md and open threads.');
@@ -3287,6 +3309,38 @@ $('newSessionBtn').onclick = async () => {
 $('sessionSelect').onchange = async e => {
   const r = await fetch('/api/session/resume', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: e.target.value }) });
   if (r.ok) renderSessionMessages(await r.json());
+};
+$('exportSessionBtn').onclick = (e) => { e.stopPropagation(); $('sessExportMenu').classList.toggle('is-open'); };
+$('exportSessMdBtn').onclick = () => {
+  $('sessExportMenu').classList.remove('is-open');
+  const id = $('sessionSelect').value;
+  window.location.href = `/api/session/export?id=${encodeURIComponent(id || '')}&format=md`;
+};
+$('exportSessJsonlBtn').onclick = () => {
+  $('sessExportMenu').classList.remove('is-open');
+  const id = $('sessionSelect').value;
+  window.location.href = `/api/session/export?id=${encodeURIComponent(id || '')}&format=jsonl`;
+};
+$('deleteSessionBtn').onclick = () => {
+  const id = $('sessionSelect').value;
+  if (!id) { showToast('No session selected', true); return; }
+  openStudioDialog({
+    title: 'Delete Chat Session?',
+    subtitle: `Permanently delete session "${id}" from disk? This cannot be undone.`,
+    submitLabel: 'Delete Session',
+    submitVariant: 'btn--danger',
+    onSubmit: async () => {
+      const r = await fetch('/api/session/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id })
+      });
+      if (!r.ok) { showToast('Delete failed: ' + await r.text(), true); return; }
+      const nextView = await r.json();
+      renderSessionMessages(nextView);
+      await loadSessions(nextView.id);
+      showToast(`Deleted session ${id}`);
+    }
+  });
 };
 
 // Image attach / paste

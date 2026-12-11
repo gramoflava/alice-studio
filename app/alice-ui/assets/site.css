@@ -541,17 +541,27 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 /* ── Floating Alice Chat (Bottom-Right) ───────────────────────────────────── */
 
 .alice-fab {
-  position: fixed; right: 18px; bottom: 18px; z-index: 66;
-  display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px;
-  background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; border: 0;
+  position: fixed; right: 18px; bottom: 18px; z-index: 72;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 40px; padding: 0 18px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; border: 1px solid transparent;
   box-shadow: var(--shadow-lg); cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 140ms ease;
 }
 html.theme-dark .alice-fab { color: #121318; }
 @media (prefers-color-scheme: dark) { :root:not(.theme-light) .alice-fab { color: #121318; } }
+.alice-fab:hover { transform: translateY(-1px); }
+.alice-fab.is-open {
+  background: var(--glass-strong); color: var(--text); border-color: var(--line-strong);
+  backdrop-filter: blur(22px);
+}
+html.theme-dark .alice-fab.is-open { color: var(--text); }
+@media (prefers-color-scheme: dark) { :root:not(.theme-light) .alice-fab.is-open { color: var(--text); } }
+.alice-fab.is-open:hover { border-color: var(--accent-ring); color: var(--accent); }
 
 .alice-float {
-  position: fixed; right: 18px; bottom: 18px; width: 440px; max-width: calc(100vw - 36px);
-  height: 580px; max-height: calc(100vh - 92px); z-index: 70;
+  position: fixed; right: 18px; bottom: 70px; width: 440px; max-width: calc(100vw - 36px);
+  height: 580px; max-height: calc(100vh - 142px); z-index: 70;
   background: var(--glass-strong); backdrop-filter: blur(28px);
   border: 1px solid var(--line-strong); border-radius: 20px; box-shadow: var(--shadow-lg);
   display: none; flex-direction: column; overflow: hidden;

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -68,9 +68,22 @@ impl Session {
         })
     }
 
+    fn safe_id(id: &str) -> Result<String> {
+        let trimmed = id.trim();
+        if trimmed.is_empty()
+            || !trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            bail!("invalid session id: {:?}", id);
+        }
+        Ok(trimmed.to_string())
+    }
+
     pub fn load(id: &str) -> Result<Self> {
+        let safe = Self::safe_id(id)?;
         let dir = Config::sessions_dir()?;
-        let path = dir.join(format!("{id}.jsonl"));
+        let path = dir.join(format!("{safe}.jsonl"));
         let raw = fs::read_to_string(&path)
             .with_context(|| format!("session not found: {}", path.display()))?;
         let mut created_at = Utc::now();
@@ -102,13 +115,34 @@ impl Session {
             }
         }
         Ok(Self {
-            id: id.to_string(),
+            id: safe,
             created_at,
             title,
             messages,
             path,
             persisted: true,
         })
+    }
+
+    pub fn delete(id: &str) -> Result<bool> {
+        let safe = Self::safe_id(id)?;
+        let dir = Config::sessions_dir()?;
+        let path = dir.join(format!("{safe}.jsonl"));
+        if path.is_file() {
+            fs::remove_file(&path)
+                .with_context(|| format!("failed to delete session {}", path.display()))?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn raw_jsonl(id: &str) -> Result<String> {
+        let safe = Self::safe_id(id)?;
+        let dir = Config::sessions_dir()?;
+        let path = dir.join(format!("{safe}.jsonl"));
+        fs::read_to_string(&path)
+            .with_context(|| format!("session not found: {}", path.display()))
     }
 
     pub fn list_all() -> Result<Vec<SessionMeta>> {
